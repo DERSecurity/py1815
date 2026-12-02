@@ -60,8 +60,8 @@ Then:
 
 ```bash
 pytest -q
-ruff check src tests interop scripts tools
-ruff format --check src tests interop scripts tools
+ruff check src tests interop scripts tools fuzz
+ruff format --check src tests interop scripts tools fuzz
 mypy src
 python scripts/build_changelog.py --check
 ```
@@ -75,6 +75,10 @@ several minutes and runs only `pytest`. A change to an encoder, a `struct`
 format or anything that handles time should expect to be checked there.
 `image-arm` builds the Docker image for 64-bit and 32-bit ARM beside the
 `image` job's build for the runner. [Testing](docs/testing.md) has the detail.
+
+The `fuzz` workflow runs the fuzz targets in `fuzz/` for ten minutes on each push
+to `main` that changes the library, and not on pull requests. A target runs
+locally in Docker; [Testing](docs/testing.md#the-parsers-are-fuzzed) says how.
 
 The documentation site builds from `docs/`, and its build is a check on every
 pull request:
