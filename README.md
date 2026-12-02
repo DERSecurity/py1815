@@ -20,6 +20,8 @@ and industry consortium members.
 
 [![Tests](https://github.com/DERSecurity/py1815/actions/workflows/test.yml/badge.svg)](https://github.com/DERSecurity/py1815/actions/workflows/test.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/DERSecurity/py1815/blob/main/LICENSE)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/DERSecurity/py1815/badge)](https://scorecard.dev/viewer/?uri=github.com/DERSecurity/py1815)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17411/badge)](https://www.bestpractices.dev/projects/17411)
 [![Project Satori](https://img.shields.io/badge/Project-Satori-b7410e)](https://open-satori.org)
 
 A DNP3 (IEEE 1815) outstation in pure Python.

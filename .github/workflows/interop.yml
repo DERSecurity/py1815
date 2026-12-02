@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Every job only reads the repository; none needs a write token.
+permissions:
+  contents: read
+
 # Implementations that are not this one, reading this one.
 #
 # Everything in the unit suite is this library marking its own homework: a test
