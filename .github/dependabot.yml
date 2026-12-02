@@ -40,6 +40,14 @@ updates:
       docker-minor-and-patch:
         update-types: [minor, patch]
 
+  # Base image of the ClusterFuzzLite build, pinned by digest. Dependabot
+  # updates the digest when the image's latest tag moves.
+  - package-ecosystem: docker
+    directory: /.clusterfuzzlite
+    schedule:
+      interval: weekly
+      day: monday
+
   # Independent Rust peers that the interop workflow tests against.
   - package-ecosystem: cargo
     directories:

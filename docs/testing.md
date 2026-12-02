@@ -483,11 +483,17 @@ test:
 The `fuzz` workflow builds the targets with
 [ClusterFuzzLite](https://google.github.io/clusterfuzzlite/) from
 `.clusterfuzzlite/` and runs them for ten minutes in all. It runs on each push
-to `main` that changes the library or the fuzz build, and on demand. It does not
-run on pull requests. The corpus is kept as a workflow artifact, so each run
-continues from the last. A crash fails the run and uploads the input that caused
-it. The seed corpus is made from the fragments in `tests/traffic_vectors.json`
-by `fuzz/make_seed_corpus.py`.
+to `main` that changes the library or the fuzz build, and on demand. The corpus
+is kept as a workflow artifact, so each run continues from the last. A crash
+fails the run and uploads the input that caused it. The seed corpus is made from
+the fragments in `tests/traffic_vectors.json` by `fuzz/make_seed_corpus.py`.
+
+The workflow does not fuzz on pull requests. A pull request that changes
+`fuzz/`, `.clusterfuzzlite/` or the workflow runs its `build` job, which compiles
+the targets without running them, so a broken build fails the pull request
+instead of `main`. The build image in `.clusterfuzzlite/Dockerfile` is pinned by
+digest, so every build uses the same base image, and Dependabot opens a pull
+request when the image's `latest` tag moves.
 
 ## Running them
 

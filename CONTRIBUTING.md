@@ -77,8 +77,10 @@ format or anything that handles time should expect to be checked there.
 `image` job's build for the runner. [Testing](docs/testing.md) has the detail.
 
 The `fuzz` workflow runs the fuzz targets in `fuzz/` for ten minutes on each push
-to `main` that changes the library, and not on pull requests. A target runs
-locally in Docker; [Testing](docs/testing.md#the-parsers-are-fuzzed) says how.
+to `main` that changes the library. It does not fuzz on pull requests; a pull
+request that changes `fuzz/`, `.clusterfuzzlite/` or the workflow runs its `build`
+job, which compiles the targets without running them. A target runs locally in
+Docker; [Testing](docs/testing.md#the-parsers-are-fuzzed) says how.
 
 The documentation site builds from `docs/`, and its build is a check on every
 pull request:
