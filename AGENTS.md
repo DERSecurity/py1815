@@ -37,8 +37,8 @@ pytest -q                                    # the whole unit suite
 pytest tests/test_link.py -q                 # one file
 pytest tests/test_link.py -q -k "checksum"   # the tests whose names match
 
-ruff check src tests interop scripts         # lint
-ruff format src tests interop scripts        # format; add --check to only verify
+ruff check src tests interop scripts tools fuzz    # lint
+ruff format src tests interop scripts tools fuzz   # format; add --check to only verify
 mypy src                                     # types
 
 python scripts/build_changelog.py --check    # the changelog fragments; --preview renders them
@@ -269,6 +269,7 @@ Related rules:
 | Drivers for the independent peers | `interop/` |
 | Scripts a maintainer runs by hand | `scripts/` |
 | Release tooling and its own tests | `tools/` |
+| Fuzz targets, and the ClusterFuzzLite build that runs them | `fuzz/`, `.clusterfuzzlite/` |
 | Guides, the design record and plans | `docs/`, `docs/DESIGN.md`, `docs/planning/` |
 | Published reference pages | `docs/reference/` |
 | Tables checked against the standard | `conformance/` |

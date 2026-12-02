@@ -29,8 +29,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
           activate-environment: true
       - run: uv sync --locked --extra dev
-      - run: ruff check src tests interop scripts tools
-      - run: ruff format --check src tests interop scripts tools
+      - run: ruff check src tests interop scripts tools fuzz
+      - run: ruff format --check src tests interop scripts tools fuzz
       - run: mypy src
       # Validates changelog.d/, so a malformed entry fails here rather
       # than at release, when whoever is cutting it has the least context.
@@ -38,7 +38,9 @@ jobs:
       # The master's API document is built from a description of its
       # operations. This fails when the one committed is not the one built.
       - run: python -m py1815.master.openapi --check
-      - run: pytest -q
+      # On Python 3.12 the run also measures branch coverage of the library and
+      # prints it in the log. No service receives it.
+      - run: pytest -q ${{ matrix.python-version == '3.12' && '--cov=py1815 --cov-branch --cov-report=term' || '' }}
         env:
           # The console is tested in a browser, and a machine without one skips
           # those tests. This runner has one, so on one version of Python a

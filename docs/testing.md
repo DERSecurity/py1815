@@ -451,13 +451,64 @@ skip the checks and still report a green run. The rest
 of the file pins each way an object is read, and each reason a fragment is
 rejected, to literal octets.
 
+## The parsers are fuzzed
+
+The tests above use inputs someone wrote. The code that reads octets from the
+network is also run against inputs a fuzzer makes: the targets in `fuzz/` use
+[Atheris](https://github.com/google/atheris), a coverage-guided fuzzer for
+Python built on libFuzzer.
+
+| Target | What it reads |
+|---|---|
+| `fuzz_link` | Octets as one link frame (`link.parse`) and as a stream (`link.FrameReader`) |
+| `fuzz_transport` | A series of transport segments, into one reassembler |
+| `fuzz_application` | One application fragment: as a request, with each walk of the objects after its header, and as a response, with the master's object decoder |
+| `fuzz_session` | Octets sent to a Subset Level 4 outstation session, either raw or as transport segments in valid link frames |
+
+Each target catches only the exceptions its parser raises for malformed input,
+such as `LinkFrameError`, `TransportError` and `RequestError`. Any other
+exception is a finding, and so are a hang and memory that keeps growing. The
+session target catches nothing: a session refuses malformed input the way the
+standard says, never by raising. The targets also check properties a fuzzer can
+test:
+
+- A link frame that parses is rebuilt octet for octet by the frame builder.
+- The stream reader returns the same frames whether the octets arrive in one
+  read or two.
+- A segment the reassembler refuses leaves no series in progress, and a
+  fragment it returns is within its limit.
+- Everything the session sends is whole link frames whose segments reassemble
+  into fragments that parse as responses.
+
+The `fuzz` workflow builds the targets with
+[ClusterFuzzLite](https://google.github.io/clusterfuzzlite/) from
+`.clusterfuzzlite/` and runs them for ten minutes in all. It runs on each push
+to `main` that changes the library or the fuzz build, and on demand. The corpus
+is kept as a workflow artifact, so each run continues from the last. A crash
+fails the run and uploads the input that caused it. The seed corpus is made from
+the fragments in `tests/traffic_vectors.json` by `fuzz/make_seed_corpus.py`.
+
+The workflow does not fuzz on pull requests. A pull request that changes
+`fuzz/`, `.clusterfuzzlite/` or the workflow runs its `build` job, which compiles
+the targets without running them, so a broken build fails the pull request
+instead of `main`. The build image in `.clusterfuzzlite/Dockerfile` is pinned by
+digest, so every build uses the same base image, and Dependabot opens a pull
+request when the image's `latest` tag moves.
+
 ## Running them
 
 ```bash
 pytest                      # the unit suite, no network
-ruff check src tests interop scripts
-ruff format --check src tests interop scripts
+ruff check src tests interop scripts tools fuzz
+ruff format --check src tests interop scripts tools fuzz
 mypy src
+```
+
+The `test` job also measures branch coverage of the library on Python 3.12 and
+prints it in its log. The same measurement locally:
+
+```bash
+pytest -q --cov=py1815 --cov-branch --cov-report=term
 ```
 
 The interoperability jobs need peers that are not installed by the dev extras,
@@ -476,3 +527,21 @@ place it is the command the `test-arm32` job runs:
 docker run --rm --platform linux/arm/v7 -v "$PWD":/src:ro -w /src python:3.12-slim \
   sh -ec 'pip install -q . pytest pytest-asyncio "jsonschema>=4.18" && pytest -q -x -p no:cacheprovider'
 ```
+
+A fuzz target runs in Docker, because Atheris does not support Windows. This
+runs `fuzz_link` for a minute from its seed corpus; name another target in
+`target`:
+
+```bash
+docker run --rm -v "$PWD":/src:ro -w /tmp python:3.12-slim sh -ec '
+  target=fuzz_link
+  pip install -q atheris /src
+  python /src/fuzz/make_seed_corpus.py seeds
+  python -m zipfile -e "seeds/${target}_seed_corpus.zip" corpus
+  python "/src/fuzz/$target.py" -max_total_time=60 corpus'
+```
+
+A crash prints the exception and its traceback, and libFuzzer writes the input
+to a file named `crash-` and a hash, in the working directory. To keep that file,
+mount a directory of your own and run from it in place of `/tmp`. Pass the file
+to the target in place of `corpus` to run that input again.

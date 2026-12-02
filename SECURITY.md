@@ -69,6 +69,10 @@ A crash, a hang, an unbounded allocation, or a response built from one
 association leaking into another are all in scope, whether or not the input is
 valid DNP3.
 
+The link, transport and application parsers and the outstation session are
+fuzzed on each push to `main`. [Testing](docs/testing.md#the-parsers-are-fuzzed)
+says what each fuzz target reads and checks.
+
 ## What is not a finding
 
 Two properties are deliberate and documented rather than defects:

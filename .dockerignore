@@ -12,3 +12,11 @@
 !NOTICE
 !src
 src/**/__pycache__
+# The ClusterFuzzLite build (.clusterfuzzlite/Dockerfile) uses this context too.
+# It also needs the fuzz targets, the traffic test vectors its seed corpus is
+# made from, and its build script. The main Dockerfile copies the package
+# alone, so these do not reach its images.
+!fuzz
+fuzz/**/__pycache__
+!tests/traffic_vectors.json
+!.clusterfuzzlite
