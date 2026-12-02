@@ -1,0 +1,8 @@
+# Build, check and test the release artifacts in the release workflow: the
+# packages in test.in, and twine.
+build
+hatchling
+jsonschema>=4.18
+pytest
+pytest-asyncio
+twine

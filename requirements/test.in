@@ -1,0 +1,9 @@
+# Build py1815 and run its unit suite outside uv: the sdist job and the
+# test-arm32 job of the test workflow. editables is what hatchling needs for an
+# editable install.
+build
+editables
+hatchling
+jsonschema>=4.18
+pytest
+pytest-asyncio

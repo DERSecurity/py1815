@@ -1,0 +1,7 @@
+# Build py1815's wheel without build isolation, so the build backend is the
+# hash-checked one here and not whatever version isolation would download.
+# Used by the Dockerfile, the ClusterFuzzLite build and the interop jobs.
+# editables is what hatchling needs for an editable install.
+build
+editables
+hatchling

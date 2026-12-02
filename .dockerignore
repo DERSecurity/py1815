@@ -11,6 +11,8 @@
 !LICENSE
 !NOTICE
 !src
+# The hash-checked build tools the wheel is built with.
+!requirements/build.txt
 src/**/__pycache__
 # The ClusterFuzzLite build (.clusterfuzzlite/Dockerfile) uses this context too.
 # It also needs the fuzz targets, the traffic test vectors its seed corpus is

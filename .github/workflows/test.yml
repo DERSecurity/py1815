@@ -21,7 +21,7 @@ jobs:
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Installs the versions uv.lock pins, so a new upstream release cannot
       # change what CI tests until a Dependabot pull request updates the lock.
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -56,12 +56,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: pip install build pytest pytest-asyncio "jsonschema>=4.18"
-      - run: python -m build --sdist
+      # requirements/test.txt pins these by hash. The sdist is built without
+      # build isolation, with the build backend installed from that file.
+      - run: pip install --require-hashes -r requirements/test.txt
+      - run: python -m build --sdist --no-isolation
       - run: python tools/check_dist.py allowlist dist/*.tar.gz
       - run: python tools/check_dist.py suite dist/*.tar.gz
 
@@ -70,7 +72,7 @@ jobs:
     # here rather than discovered broken by the first person to follow it.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker build -t py1815-der .
       - name: The command runs
         run: docker run --rm py1815-der --help
@@ -154,7 +156,9 @@ jobs:
     # What does not: ruff, mypy and the changelog check, which read the source
     # and answer the same on any machine. So the job installs the package,
     # `pytest`, `pytest-asyncio` and `jsonschema`, and not the dev extra, whose
-    # tools may have no wheel for this platform. `jsonschema` is installed
+    # tools may have no wheel for this platform. They come from
+    # requirements/test.txt, checked against its hashes, with the build tools
+    # the editable install of the package needs. `jsonschema` is installed
     # because the traffic tests fail without it, and the traffic walk's object
     # widths are what this job is for. The tests that validate a Device
     # Profile against the Users Group schema skip here as they do in `test`,
@@ -164,7 +168,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm
@@ -183,7 +187,8 @@ jobs:
             -v "$PWD":/src:ro -w /src \
             python:3.12-slim sh -ec '
               python -c "import platform, struct, sys; print(platform.machine(), sys.maxsize); assert struct.calcsize(\"P\") == 4 and sys.maxsize == 2**31 - 1, \"this is not a 32-bit interpreter\""
-              pip install --no-cache-dir --root-user-action=ignore -q . pytest pytest-asyncio "jsonschema>=4.18"
+              pip install --no-cache-dir --root-user-action=ignore -q --require-hashes -r requirements/test.txt
+              pip install --no-cache-dir --root-user-action=ignore -q --no-deps --no-build-isolation -e .
               pytest -q -x -p no:cacheprovider
               python scripts/measure_event_memory.py
             '
@@ -200,7 +205,7 @@ jobs:
       matrix:
         platform: [linux/arm64, linux/arm/v7]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm64,arm
