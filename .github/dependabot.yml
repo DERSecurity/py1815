@@ -12,6 +12,12 @@ updates:
   # uv.lock, which pins the versions CI tests against. Dependabot updates the
   # lock for every new release, and widens a range in pyproject.toml only when
   # a release falls outside it.
+  #
+  # The same entry keeps requirements/ current. Dependabot's uv updater reads
+  # the .in and .txt files in the top-level directories as well as those at the
+  # root, and recompiles each .txt with `uv pip compile`, hashes included, from
+  # the options in its header. A separate entry for requirements/ would update
+  # those files twice.
   - package-ecosystem: uv
     directory: /
     schedule:
@@ -30,7 +36,8 @@ updates:
       actions-minor-and-patch:
         update-types: [minor, patch]
 
-  # Base image of the master and outstation containers.
+  # Base image of the master and outstation containers, pinned by digest.
+  # Dependabot updates the tag and the digest together.
   - package-ecosystem: docker
     directory: /
     schedule:
@@ -39,6 +46,14 @@ updates:
     groups:
       docker-minor-and-patch:
         update-types: [minor, patch]
+
+  # Image the test-arm32 job runs the unit suite in, pinned by digest. The job
+  # reads it from this Dockerfile, which nothing builds.
+  - package-ecosystem: docker
+    directory: /.github/docker/test-arm32
+    schedule:
+      interval: weekly
+      day: monday
 
   # Base image of the ClusterFuzzLite build, pinned by digest. Dependabot
   # updates the digest when the image's latest tag moves.

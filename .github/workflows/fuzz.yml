@@ -24,11 +24,13 @@ on:
       - "fuzz/**"
       - ".clusterfuzzlite/**"
       - "pyproject.toml"
+      - "requirements/build.txt"
       - ".github/workflows/fuzz.yml"
   pull_request:
     paths:
       - "fuzz/**"
       - ".clusterfuzzlite/**"
+      - "requirements/build.txt"
       - ".github/workflows/fuzz.yml"
   workflow_dispatch:
 

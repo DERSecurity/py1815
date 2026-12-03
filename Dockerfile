@@ -19,12 +19,31 @@
 # them from that volume. `.dockerignore` keeps a copy sitting in a checkout
 # out of the build context for the same reason.
 
-FROM python:3.15-slim AS base
+# Pinned by digest, the digest of the multi-platform image index, so every
+# platform this file is built for gets the image that was tested. The tag stays
+# in the reference so Dependabot can move both together.
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS python
+
+
+# Build the wheel. The build tools come from requirements/build.txt, checked
+# against its hashes, and build isolation is off so pip does not download a
+# build backend of its own. Nothing of this stage reaches the images but the
+# wheel.
+FROM python AS wheel
 
 WORKDIR /src
+COPY requirements/build.txt ./requirements/
+RUN pip install --no-cache-dir --root-user-action=ignore --require-hashes -r requirements/build.txt
 COPY pyproject.toml README.md LICENSE NOTICE ./
 COPY src ./src
-RUN pip install --no-cache-dir . && rm -rf /src
+RUN python -m build --wheel --no-isolation --outdir /wheel
+
+
+FROM python AS base
+
+# py1815 has no runtime dependencies, so --no-deps installs everything it needs.
+RUN --mount=type=bind,from=wheel,source=/wheel,target=/wheel \
+    pip install --no-cache-dir --root-user-action=ignore --no-deps /wheel/*.whl
 
 # Unprivileged, and the only place it can write is the volume the tables live in.
 RUN useradd --system --no-create-home der \

@@ -48,6 +48,24 @@ package, which has no runtime dependencies. After changing a dependency in
 `--locked` when they disagree. Dependabot proposes the lock updates for new
 upstream releases every week.
 
+The CI jobs that run without uv install their tools with pip from
+`requirements/`, with `--require-hashes`: the sdist and release checks, the
+32-bit ARM run, the interop peers, the Docker image's build stage and the fuzz
+build. Each `.txt` there is compiled from the `.in` beside it, and its header
+gives the command. To change one, edit the `.in` and run that command from
+`requirements/`; for example:
+
+```bash
+cd requirements
+uv pip compile test.in --universal --generate-hashes --python-version 3.11 -o test.txt
+```
+
+Those jobs install py1815 itself with `--no-deps` and build it without build
+isolation, so the build backend is the hash-checked `hatchling` from
+`requirements/`. The package has no runtime dependencies, so `--no-deps` leaves
+nothing out. Dependabot keeps `requirements/`, the GitHub Actions (pinned to
+commit hashes) and the Docker base images (pinned by digest) current.
+
 There are no runtime dependencies, and that is deliberate -- an outstation that
 drags a dependency tree onto an embedded target is harder to justify than one
 that does not. The development extra is `pytest` and its plugins, `ruff`,

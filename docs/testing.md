@@ -489,7 +489,8 @@ fails the run and uploads the input that caused it. The seed corpus is made from
 the fragments in `tests/traffic_vectors.json` by `fuzz/make_seed_corpus.py`.
 
 The workflow does not fuzz on pull requests. A pull request that changes
-`fuzz/`, `.clusterfuzzlite/` or the workflow runs its `build` job, which compiles
+`fuzz/`, `.clusterfuzzlite/`, `requirements/build.txt` or the workflow runs its
+`build` job, which compiles
 the targets without running them, so a broken build fails the pull request
 instead of `main`. The build image in `.clusterfuzzlite/Dockerfile` is pinned by
 digest, so every build uses the same base image, and Dependabot opens a pull
@@ -521,11 +522,15 @@ several minutes;
 has the commands.
 
 The 32-bit run needs Docker with QEMU's ARM emulation registered. With that in
-place it is the command the `test-arm32` job runs:
+place it is the command the `test-arm32` job runs, in the image pinned in
+`.github/docker/test-arm32/Dockerfile`:
 
 ```bash
-docker run --rm --platform linux/arm/v7 -v "$PWD":/src:ro -w /src python:3.12-slim \
-  sh -ec 'pip install -q . pytest pytest-asyncio "jsonschema>=4.18" && pytest -q -x -p no:cacheprovider'
+image=$(sed -n 's/^FROM //p' .github/docker/test-arm32/Dockerfile)
+docker run --rm --platform linux/arm/v7 -v "$PWD":/src:ro -w /src "$image" \
+  sh -ec 'pip install -q --require-hashes -r requirements/test.txt
+    pip install -q --no-deps --no-build-isolation -e .
+    pytest -q -x -p no:cacheprovider'
 ```
 
 A fuzz target runs in Docker, because Atheris does not support Windows. This
