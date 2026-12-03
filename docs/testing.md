@@ -522,10 +522,12 @@ several minutes;
 has the commands.
 
 The 32-bit run needs Docker with QEMU's ARM emulation registered. With that in
-place it is the command the `test-arm32` job runs:
+place it is the command the `test-arm32` job runs, in the image pinned in
+`.github/docker/test-arm32/Dockerfile`:
 
 ```bash
-docker run --rm --platform linux/arm/v7 -v "$PWD":/src:ro -w /src python:3.12-slim \
+image=$(sed -n 's/^FROM //p' .github/docker/test-arm32/Dockerfile)
+docker run --rm --platform linux/arm/v7 -v "$PWD":/src:ro -w /src "$image" \
   sh -ec 'pip install -q --require-hashes -r requirements/test.txt
     pip install -q --no-deps --no-build-isolation -e .
     pytest -q -x -p no:cacheprovider'

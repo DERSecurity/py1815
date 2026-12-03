@@ -47,6 +47,14 @@ updates:
       docker-minor-and-patch:
         update-types: [minor, patch]
 
+  # Image the test-arm32 job runs the unit suite in, pinned by digest. The job
+  # reads it from this Dockerfile, which nothing builds.
+  - package-ecosystem: docker
+    directory: /.github/docker/test-arm32
+    schedule:
+      interval: weekly
+      day: monday
+
   # Base image of the ClusterFuzzLite build, pinned by digest. Dependabot
   # updates the digest when the image's latest tag moves.
   - package-ecosystem: docker
