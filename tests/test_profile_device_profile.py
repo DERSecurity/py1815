@@ -67,6 +67,12 @@ def _text(root: ElementTree.Element, path: str) -> str | None:
     return None if found is None else found.text
 
 
+def _additions(root: ElementTree.Element) -> list[str]:
+    """The notable additions the document claims."""
+    path = ".//d:notableAdditions/d:currentValue/d:notableAddition"
+    return [addition.text or "" for addition in root.iterfind(path, NS)]
+
+
 class Sender:
     """Sends application fragments to one session under advancing sequence numbers."""
 
@@ -730,6 +736,13 @@ class TestThePointLists:
         # Output status is still read; the command groups are gone.
         assert {10, 40} <= groups
         assert not groups & {12, 41}
+        assert _additions(root)
+        assert not [text for text in _additions(root) if "g41" in text]
+
+    def test_a_read_only_outstation_claims_no_analog_output_commands(self):
+        outstation, _ = _monitor()
+        root = device_profile.build(outstation, outstation.session())
+        assert not [text for text in _additions(root) if "g41" in text]
 
     def _listed(self, root, kind: Kind) -> list[int]:
         path = "d:referenceDevice/d:dataPointsList/" + self.PATHS[kind]

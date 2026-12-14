@@ -717,7 +717,12 @@ def _value(name: str, value: Any) -> tuple[str, list[Any]]:
 
 def _device(identity: Identity, facts: SessionFacts, level: int) -> Items:
     additions = [
-        "Analog output commands in 32-bit (g41v1) and floating point (g41v3, g41v4)",
+        # Claimed only where the implementation table lists the commands.
+        *(
+            ["Analog output commands in 32-bit (g41v1) and floating point (g41v3, g41v4)"]
+            if facts.controls
+            else []
+        ),
         "Frozen counters with time (g21v5) and frozen counter events (g23v5)",
         "Immediate freeze and freeze-and-clear, with and without acknowledgment",
         "Event objects read by group as well as by class",
