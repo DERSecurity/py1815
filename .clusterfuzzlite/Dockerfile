@@ -2,7 +2,7 @@
 # Pinned by digest so every build uses the same image. The digest is the one the
 # latest tag pointed to on 2026-12-02; Dependabot opens a pull request when that
 # tag moves.
-FROM gcr.io/oss-fuzz-base/base-builder-python@sha256:14e5e4959046013b03dd824d214812310842f5850604970781c59c7bdcb4082a
+FROM gcr.io/oss-fuzz-base/base-builder-python@sha256:519fa5a987e08af36052cb26ca80a0e6005b95b8c36acccf858b68a00b24bbd9
 COPY . $SRC/py1815
 WORKDIR $SRC/py1815
 COPY .clusterfuzzlite/build.sh $SRC/
