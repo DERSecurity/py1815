@@ -29,9 +29,9 @@ Copyright 2026 DER Security Corp. Licensed under the Apache License, Version 2.0
 from __future__ import annotations
 
 import datetime
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, Literal, get_args
 from xml.etree import ElementTree
 
 from py1815 import link
@@ -118,6 +118,19 @@ _ANALOG_OUTPUT_EVENT_NAMES = {
 #: pair is a name with either text or children of its own.
 Items = Sequence[Any]
 
+#: The schema's choices for a listener that admits connections only from
+#: configured addresses. Each is an empty element, so none names an address.
+AddressFilter = Literal[
+    "basedOnIPAddress",
+    "basedOnListOfIPAddresses",
+    "basedOnWildcardIPAddress",
+    "basedOnListOfWildcardIPAddresses",
+]
+ADDRESS_FILTERS: tuple[AddressFilter, ...] = get_args(AddressFilter)
+
+#: The output types a master sends commands to.
+_OUTPUT_KINDS = frozenset({Kind.BO, Kind.AO})
+
 
 @dataclass(frozen=True)
 class Identity:
@@ -132,10 +145,17 @@ class Identity:
     #: Where the outstation listens, when that is known.
     host: str | None = None
     port: int | None = None
-    #: Whether something in front of the listener admits connections only from
-    #: configured addresses. The listener here has no such filter, so only the
-    #: caller that adds one can say so.
-    address_filtered: bool = False
+    #: The schema's name for the rule by which something in front of the
+    #: listener admits connections only from configured addresses. The
+    #: listener here has no such filter, so only the caller that adds one can
+    #: say so, and which of the schema's choices fits it.
+    address_filter: AddressFilter | None = None
+
+    def __post_init__(self) -> None:
+        if self.address_filter is not None and self.address_filter not in ADDRESS_FILTERS:
+            raise ValueError(
+                f"address_filter {self.address_filter!r} is not one of {', '.join(ADDRESS_FILTERS)}"
+            )
 
     def software(self) -> str:
         """The stated software version, or this library's own."""
@@ -236,12 +256,18 @@ def _attribute_rows(store: DeviceAttributes) -> list[Row]:
     return rows
 
 
-def implementation(outstation: DerOutstation, facts: SessionFacts) -> Implementation:
+def implementation(
+    outstation: DerOutstation,
+    facts: SessionFacts,
+    *,
+    controlled: Collection[Kind] = _OUTPUT_KINDS,
+) -> Implementation:
     """The implementation table for an outstation as it is configured.
 
     Built from what is served and what the session was given, so a monitor
     with no outputs lists no controls and an outstation with no counters
     lists no freezes. The tests hold every row to the session's behavior.
+    The commands of an output type outside ``controlled`` are not listed.
     """
     served = _served(outstation)
     if outstation.read_only:
@@ -389,7 +415,7 @@ def implementation(outstation: DerOutstation, facts: SessionFacts) -> Implementa
                 },
                 generated=False,
             )
-        if facts.controls:
+        if facts.controls and Kind.BO in controlled:
             controls(12, {1: "Binary Output Command - control relay output block"})
     if served[Kind.CTR]:
         static(20, "Counter", {1: "Counter - 32-bit with flag"})
@@ -505,7 +531,7 @@ def implementation(outstation: DerOutstation, facts: SessionFacts) -> Implementa
                 },
                 generated=False,
             )
-        if facts.controls:
+        if facts.controls and Kind.AO in controlled:
             controls(
                 41,
                 {
@@ -715,12 +741,14 @@ def _value(name: str, value: Any) -> tuple[str, list[Any]]:
     return _setting(name, current=[("value", value)])
 
 
-def _device(identity: Identity, facts: SessionFacts, level: int) -> Items:
+def _device(
+    identity: Identity, facts: SessionFacts, controlled: Collection[Kind], level: int
+) -> Items:
     additions = [
         # Claimed only where the implementation table lists the commands.
         *(
             ["Analog output commands in 32-bit (g41v1) and floating point (g41v3, g41v4)"]
-            if facts.controls
+            if Kind.AO in controlled
             else []
         ),
         "Frozen counters with time (g21v5) and frozen counter events (g23v5)",
@@ -778,26 +806,19 @@ def _network(identity: Identity, facts: SessionFacts) -> Items:
     ]
 
 
-#: The rule a TLS listener built here applies, and the one a caller's address
-#: filter applies. Neither names an address: the document is passed on, and the
-#: addresses are the site's.
+#: The rule a TLS listener built here applies. It names no address: the
+#: document is passed on, and the addresses are the site's.
 _TLS_RULE = "Over TLS, a client certificate on an explicit allow-list is required"
-_ADDRESS_RULE = "Only from the master addresses the outstation is configured to admit"
 
 
 def _connection_establishment(identity: Identity) -> tuple[str, list[Any]]:
-    if not identity.address_filtered:
-        return _setting(
-            "tcpConnectionEstablishment",
-            ["allowsAll", ("other", [("explanation", _TLS_RULE)])],
-            ["allowsAll"],
-        )
-    # One "other" carries both rules, so the current value is drawn from the
-    # capabilities as stated.
+    tls = ("other", [("explanation", _TLS_RULE)])
+    if identity.address_filter is None:
+        return _setting("tcpConnectionEstablishment", ["allowsAll", tls], ["allowsAll"])
     return _setting(
         "tcpConnectionEstablishment",
-        ["allowsAll", ("other", [("explanation", f"{_ADDRESS_RULE}. {_TLS_RULE}")])],
-        [("other", [("explanation", _ADDRESS_RULE)])],
+        ["allowsAll", identity.address_filter, tls],
+        [identity.address_filter],
     )
 
 
@@ -834,7 +855,9 @@ def _link(facts: SessionFacts) -> Items:
     ]
 
 
-def _application(facts: SessionFacts, statuses: Sequence[int]) -> Items:
+def _application(
+    facts: SessionFacts, controlled: Collection[Kind], statuses: Sequence[int]
+) -> Items:
     configurable = [("configurableOther", [("description", "Set when the session is constructed")])]
     whole = [
         (
@@ -846,8 +869,8 @@ def _application(facts: SessionFacts, statuses: Sequence[int]) -> Items:
         _setting("maxTransmittedFragmentSize", configurable, [("value", facts.max_response)]),
         _setting("maxReceivedFragmentSize", configurable, [("value", facts.max_request)]),
         _both("fragmentTimeout", ["none"]),
-        _both("maxObjectsInCROBControlRequest", whole) if facts.controls else None,
-        _both("maxObjectsInAnalogOutputControlRequest", whole) if facts.controls else None,
+        _both("maxObjectsInCROBControlRequest", whole) if Kind.BO in controlled else None,
+        _both("maxObjectsInAnalogOutputControlRequest", whole) if Kind.AO in controlled else None,
         _both(
             "supportsMixedObjectGroupsInControlRequest",
             ["yes" if facts.controls else "notApplicable"],
@@ -1439,6 +1462,21 @@ _OWN_STATUSES = (
 )
 
 
+def _controlled(
+    facts: SessionFacts,
+    served: dict[Kind, list[Point]],
+    controllable: Callable[[Point], bool] | None,
+) -> frozenset[Kind]:
+    """The output types whose commands the document offers."""
+    if not facts.controls:
+        return frozenset()
+    if controllable is None:
+        return _OUTPUT_KINDS
+    return frozenset(
+        kind for kind in _OUTPUT_KINDS if any(controllable(point) for point in served[kind])
+    )
+
+
 def build(
     outstation: DerOutstation,
     session: Session,
@@ -1462,7 +1500,8 @@ def build(
             bindings refuse some of them. An output it rejects lists no control
             operations, and when it rejects every one the document offers no
             control at all, as for a read-only outstation. None means every
-            output accepts the controls its type does.
+            output accepts the controls its type does. A type whose every
+            output it rejects lists none of its commands.
         today: The date written into the revision history.
     """
     identity = identity or Identity()
@@ -1472,9 +1511,8 @@ def build(
         # a read-only one offers no control, though it answers one out loud.
         facts = replace(facts, controls=False)
     served = _served(outstation)
-    if controllable is not None and not any(
-        controllable(point) for kind in (Kind.BO, Kind.AO) for point in served[kind]
-    ):
+    controlled = _controlled(facts, served, controllable)
+    if not controlled:
         facts = replace(facts, controls=False)
     codes = sorted({int(status) for status in (*_OWN_STATUSES, *statuses)} - {0})
 
@@ -1518,17 +1556,20 @@ def build(
             (
                 "configuration",
                 [
-                    ("deviceConfig", _device(identity, facts, int(outstation.level))),
+                    ("deviceConfig", _device(identity, facts, controlled, int(outstation.level))),
                     ("networkConfig", _network(identity, facts)),
                     ("linkConfig", _link(facts)),
-                    ("applConfig", _application(facts, codes)),
+                    ("applConfig", _application(facts, controlled, codes)),
                     ("outstationConfig", _outstation(facts, outstation.level)),
                     ("unsolicitedConfig", _unsolicited(facts)),
                     ("outstationPerformance", _performance(facts)),
                 ],
             ),
             ("database", _database(served, facts, outstation)),
-            ("implementationTable", _table(implementation(outstation, facts))),
+            (
+                "implementationTable",
+                _table(implementation(outstation, facts, controlled=controlled)),
+            ),
             ("dataPointsList", _points(served, facts, outstation, controllable)),
         ],
     )

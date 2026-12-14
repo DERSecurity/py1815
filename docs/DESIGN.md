@@ -2234,11 +2234,17 @@ that only reports a status, say) from one that accepts them; before this, every 
 listed the operations of its type whenever the session took controls. And the listener admits
 any address, so a filter put in front of it was stated as `allowsAll`. `build` takes
 `controllable`, a predicate over the served outputs: one it rejects lists no control
-operation, and when it rejects every one, the document offers no control, as for a read-only
-outstation (D65). `Identity.address_filtered` states, as the `other` choice of
-`tcpConnectionEstablishment` with an explanation, that only configured master addresses are
-admitted. It names no address, because the document is handed on and the addresses are the
-site's. The defaults keep the document as it was. Considered: reading refusal from the binding
+operation. A type whose every output it rejects lists none of its commands: no command rows
+in the implementation table, no maximum objects per control request, and, for analog
+outputs, no notable addition. When it rejects every output, the document offers no control,
+as for a read-only outstation (D65). `Identity.address_filter` names which of the schema's
+`tcpConnectionEstablishment` choices (`basedOnIPAddress`, `basedOnListOfIPAddresses`,
+`basedOnWildcardIPAddress`, `basedOnListOfWildcardIPAddresses`) the filter is. Each is an
+empty element, so the document names no address, because the document is handed on and the
+addresses are the site's. The caller names the choice, and a flag does not pick one, because
+whether a filter is a list, a wildcard or a single address is the caller's to know. Free text
+under `other` was considered and set aside: the schema has a choice for the rule, and a tool
+reading the document can check a choice. The defaults keep the document as it was. Considered: reading refusal from the binding
 by calling its check, which would run the caller's code to describe it, and which a check
 that depends on state would answer differently from one moment to the next. *Trade-off:* two
 statements the document takes on trust from its caller, against a document that offers

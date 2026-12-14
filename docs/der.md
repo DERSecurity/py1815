@@ -437,20 +437,25 @@ them, so you state them:
   outputs, such as outputs that only report a status, passes
   `controllable=`, a function that takes a `Point` and says whether a master
   may command it. An output it rejects is still listed, for its status, with
-  no control operation. When it rejects every output, the document offers no
-  control at all, as for a read-only outstation.
+  no control operation. When it rejects every output of a type, the document
+  offers none of that type's commands, and when it rejects every output, the
+  document offers no control at all, as for a read-only outstation. Binary and
+  analog outputs are numbered separately, so key the function on the type and
+  the index together.
 - **Whether connections are filtered by address.** The listener here admits any
   address. If something in front of it admits only configured master
-  addresses, set `Identity(address_filtered=True)`: the document then states
-  that connections are accepted only from configured addresses, and names none
-  of them.
+  addresses, set `Identity(address_filter=...)` to the schema's choice that
+  fits the rule: `"basedOnIPAddress"`, `"basedOnListOfIPAddresses"`,
+  `"basedOnWildcardIPAddress"` or `"basedOnListOfWildcardIPAddresses"`
+  (`device_profile.ADDRESS_FILTERS`). The document states that choice, which
+  names no address.
 
 ```python
 document = device_profile.build(
     outstation,
     session,
-    device_profile.Identity(vendor="Example Co", address_filtered=True),
-    controllable=lambda point: point.index not in STATUS_ONLY_OUTPUTS,
+    device_profile.Identity(vendor="Example Co", address_filter="basedOnListOfIPAddresses"),
+    controllable=lambda point: (point.kind, point.index) not in STATUS_ONLY_OUTPUTS,
 )
 ```
 
