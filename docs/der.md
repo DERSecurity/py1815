@@ -429,6 +429,31 @@ schema makes those optional, and an absent element reads as "not stated".
 Pass `statuses=` to `build` to list the command statuses your own bindings
 can return; the ones the session and builder answer with are listed already.
 
+Two facts belong to your bindings and your listener, and no object here holds
+them, so you state them:
+
+- **Which outputs accept a control.** By default every served output lists the
+  operations its type supports. A binding that refuses every control on some
+  outputs, such as outputs that only report a status, passes
+  `controllable=`, a function that takes a `Point` and says whether a master
+  may command it. An output it rejects is still listed, for its status, with
+  no control operation. When it rejects every output, the document offers no
+  control at all, as for a read-only outstation.
+- **Whether connections are filtered by address.** The listener here admits any
+  address. If something in front of it admits only configured master
+  addresses, set `Identity(address_filtered=True)`: the document then states
+  that connections are accepted only from configured addresses, and names none
+  of them.
+
+```python
+document = device_profile.build(
+    outstation,
+    session,
+    device_profile.Identity(vendor="Example Co", address_filtered=True),
+    controllable=lambda point: point.index not in STATUS_ONLY_OUTPUTS,
+)
+```
+
 The schema and its rendering stylesheet are the Users Group's, available to
 members, and are not carried by this library. With your own copies beside the
 file:

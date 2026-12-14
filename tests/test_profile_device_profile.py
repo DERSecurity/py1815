@@ -585,7 +585,9 @@ class TestThePointLists:
         }
         assert root.find(".//d:controlStatusCodesSupported", NS) is None
 
-    def _small(self, policy=None, deadband: float | None = None) -> ElementTree.Element:
+    def _small(
+        self, policy=None, deadband: float | None = None, **build_options
+    ) -> ElementTree.Element:
         binding = Binding()
         binding.read(Kind.BI, 0, lambda: False)
         binding.read(Kind.AI, 1, lambda: 1.0, deadband=deadband)
@@ -598,7 +600,7 @@ class TestThePointLists:
         outstation = DerOutstation(
             load.resolve(small(), units(0)), binding, strict=False, event_policy=policy
         )
-        return device_profile.build(outstation, outstation.session())
+        return device_profile.build(outstation, outstation.session(), **build_options)
 
     def _point(self, root, kind: Kind, index: int) -> ElementTree.Element:
         for point in root.findall("d:referenceDevice/d:dataPointsList/" + self.PATHS[kind], NS):
@@ -695,6 +697,39 @@ class TestThePointLists:
         assert {c.tag.split("}")[1] for c in binary} >= {"supportLatchOn", "supportTrip"}
         analog = self._point(root, Kind.AO, 0)
         assert _text(analog, "d:minTransmittedValue") == "-1000"
+
+    def _operations(self, root, kind: Kind, index: int) -> set[str]:
+        listed = self._point(root, kind, index).find("d:supportedControlOperations", NS)
+        return {child.tag.split("}")[1] for child in listed}
+
+    def test_an_output_the_caller_says_refuses_control_lists_no_operations(self):
+        root = self._small(controllable=lambda point: point.kind is Kind.BO)
+        assert "supportSelectOperate" in self._operations(root, Kind.BO, 0)
+        # The analog output is still listed, for its status, with no operation.
+        assert self._operations(root, Kind.AO, 0) == set()
+        assert root.find(".//d:controlStatusCodesSupported", NS) is not None
+
+    def test_when_no_output_accepts_control_the_document_offers_none(self):
+        root = self._small(controllable=lambda point: False)
+        assert self._operations(root, Kind.BO, 0) == set()
+        assert self._operations(root, Kind.AO, 0) == set()
+        for absent in (
+            "controlStatusCodesSupported",
+            "maxObjectsInCROBControlRequest",
+            "maxObjectsInAnalogOutputControlRequest",
+        ):
+            assert root.find(f".//d:{absent}", NS) is None, absent
+        groups = {
+            int(group.text)
+            for group in root.iterfind(
+                "d:referenceDevice/d:implementationTable/d:table/d:supportedVariation/"
+                "d:objectGroup",
+                NS,
+            )
+        }
+        # Output status is still read; the command groups are gone.
+        assert {10, 40} <= groups
+        assert not groups & {12, 41}
 
     def _listed(self, root, kind: Kind) -> list[int]:
         path = "d:referenceDevice/d:dataPointsList/" + self.PATHS[kind]
@@ -919,6 +954,41 @@ class TestAgainstTheSchema:
         built = der.build(load.load(REAL_TABLES, Composition(meters=1, inverters=1)), level=4)
         root = device_profile.build(built.outstation, built.outstation.session())
         assert _validate(root) == []
+
+
+class TestWhoMayConnect:
+    """The listener's own rule is stated, and a filter in front of it is too."""
+
+    PATH = "d:referenceDevice/d:configuration/d:networkConfig/d:tcpConnectionEstablishment/"
+
+    def _current(self, simulation, identity: Identity) -> list[ElementTree.Element]:
+        session = simulation.outstation.session()
+        root = device_profile.build(simulation.outstation, session, identity)
+        return list(root.find(self.PATH + "d:currentValue", NS))
+
+    def test_by_default_any_address_may_connect(self, simulation):
+        current = self._current(simulation, Identity())
+        assert [child.tag.split("}")[1] for child in current] == ["allowsAll"]
+
+    def test_an_address_filter_is_stated_and_names_no_address(self, simulation):
+        identity = Identity(host="192.0.2.1", address_filtered=True)
+        current = self._current(simulation, identity)
+        assert [child.tag.split("}")[1] for child in current] == ["other"]
+        explanation = current[0].find("d:explanation", NS).text
+        assert "address" in explanation
+        assert "192.0.2" not in explanation
+
+    def test_the_filter_is_offered_among_the_capabilities_it_is_drawn_from(self, simulation):
+        session = simulation.outstation.session()
+        identity = Identity(address_filtered=True)
+        root = device_profile.build(simulation.outstation, session, identity)
+        capabilities = root.find(self.PATH + "d:capabilities", NS)
+        current = root.find(self.PATH + "d:currentValue/d:other/d:explanation", NS).text
+        offered = [
+            other.find("d:explanation", NS).text for other in capabilities.findall("d:other", NS)
+        ]
+        assert len(offered) == 1
+        assert current in offered[0]
 
 
 class TestTheCommand:

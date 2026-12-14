@@ -29,7 +29,7 @@ Copyright 2026 DER Security Corp. Licensed under the Apache License, Version 2.0
 from __future__ import annotations
 
 import datetime
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 from xml.etree import ElementTree
@@ -132,6 +132,10 @@ class Identity:
     #: Where the outstation listens, when that is known.
     host: str | None = None
     port: int | None = None
+    #: Whether something in front of the listener admits connections only from
+    #: configured addresses. The listener here has no such filter, so only the
+    #: caller that adds one can say so.
+    address_filtered: bool = False
 
     def software(self) -> str:
         """The stated software version, or this library's own."""
@@ -754,22 +758,7 @@ def _network(identity: Identity, facts: SessionFacts) -> Items:
             if identity.host is not None
             else None
         ),
-        _setting(
-            "tcpConnectionEstablishment",
-            [
-                "allowsAll",
-                (
-                    "other",
-                    [
-                        (
-                            "explanation",
-                            "Over TLS, a client certificate on an explicit allow-list is required",
-                        )
-                    ],
-                ),
-            ],
-            ["allowsAll"],
-        ),
+        _connection_establishment(identity),
         _setting(
             "tcpListenPort",
             [("range", [("minimum", 1), ("maximum", 65535)])],
@@ -782,6 +771,29 @@ def _network(identity: Identity, facts: SessionFacts) -> Items:
             ["dnpLANProcedure", "dnpWriteTimeProcedure"] if facts.time_write else ["notSupported"],
         ),
     ]
+
+
+#: The rule a TLS listener built here applies, and the one a caller's address
+#: filter applies. Neither names an address: the document is passed on, and the
+#: addresses are the site's.
+_TLS_RULE = "Over TLS, a client certificate on an explicit allow-list is required"
+_ADDRESS_RULE = "Only from the master addresses the outstation is configured to admit"
+
+
+def _connection_establishment(identity: Identity) -> tuple[str, list[Any]]:
+    if not identity.address_filtered:
+        return _setting(
+            "tcpConnectionEstablishment",
+            ["allowsAll", ("other", [("explanation", _TLS_RULE)])],
+            ["allowsAll"],
+        )
+    # One "other" carries both rules, so the current value is drawn from the
+    # capabilities as stated.
+    return _setting(
+        "tcpConnectionEstablishment",
+        ["allowsAll", ("other", [("explanation", f"{_ADDRESS_RULE}. {_TLS_RULE}")])],
+        [("other", [("explanation", _ADDRESS_RULE)])],
+    )
 
 
 def _link(facts: SessionFacts) -> Items:
@@ -1277,7 +1289,10 @@ def _scaling(point: Point) -> list[Any]:
 
 
 def _points(
-    served: dict[Kind, list[Point]], facts: SessionFacts, outstation: DerOutstation
+    served: dict[Kind, list[Point]],
+    facts: SessionFacts,
+    outstation: DerOutstation,
+    controllable: Callable[[Point], bool] | None = None,
 ) -> Items:
     definition = ("configuration", [("pointListDefinition", ["fixed"])])
     lists: list[Any] = []
@@ -1295,6 +1310,9 @@ def _points(
     def output_class_0(point: Point) -> str:
         # An output is in class 0 where it has a class, class 0 included (D115).
         return "always" if outstation.in_class_0(point.kind, point.index) else "never"
+
+    def accepts_control(point: Point) -> bool:
+        return facts.controls and (controllable is None or controllable(point))
 
     def binary_input(point: Point) -> list[Any]:
         return [
@@ -1324,7 +1342,7 @@ def _points(
                 "supportTrip",
                 "supportClose",
             ]
-            if facts.controls
+            if accepts_control(point)
             else []
         )
         return [
@@ -1377,7 +1395,7 @@ def _points(
     def analog_output(point: Point) -> list[Any]:
         operations = (
             ["supportSelectOperate", "supportDirectOperate", "supportDirectOperateNoAck"]
-            if facts.controls
+            if accepts_control(point)
             else []
         )
         items: list[Any] = [
@@ -1422,6 +1440,7 @@ def build(
     identity: Identity | None = None,
     *,
     statuses: Sequence[CommandStatus] = (),
+    controllable: Callable[[Point], bool] | None = None,
     today: datetime.date | None = None,
 ) -> ElementTree.Element:
     """The Device Profile document for an outstation and the session serving it.
@@ -1434,6 +1453,11 @@ def build(
         identity: The vendor, device and version strings, and where it listens.
         statuses: Command statuses the caller's bindings can return, beyond the
             ones the session and builder answer with themselves.
+        controllable: Which served outputs accept a control, for a caller whose
+            bindings refuse some of them. An output it rejects lists no control
+            operations, and when it rejects every one the document offers no
+            control at all, as for a read-only outstation. None means every
+            output accepts the controls its type does.
         today: The date written into the revision history.
     """
     identity = identity or Identity()
@@ -1443,6 +1467,10 @@ def build(
         # a read-only one offers no control, though it answers one out loud.
         facts = replace(facts, controls=False)
     served = _served(outstation)
+    if controllable is not None and not any(
+        controllable(point) for kind in (Kind.BO, Kind.AO) for point in served[kind]
+    ):
+        facts = replace(facts, controls=False)
     codes = sorted({int(status) for status in (*_OWN_STATUSES, *statuses)} - {0})
 
     ElementTree.register_namespace("", NAMESPACE)
@@ -1496,7 +1524,7 @@ def build(
             ),
             ("database", _database(served, facts, outstation)),
             ("implementationTable", _table(implementation(outstation, facts))),
-            ("dataPointsList", _points(served, facts, outstation)),
+            ("dataPointsList", _points(served, facts, outstation, controllable)),
         ],
     )
     return root
