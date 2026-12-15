@@ -31,6 +31,7 @@ TESTED: dict[str, tuple[str, str]] = {
         "test_technical_bulletins.py",
         "test_tb2015_002_",
     ),
+    "TB2016-002 secure authentication deficiencies": ("test_secure_auth.py", "test_tb2016_002_"),
     "TB2016-003 subset parsing tables": ("test_subset_tables.py", "test_tb2016_003_"),
     "TB2016-004 unsolicited reporting in constrained environments": (
         "test_technical_bulletins.py",
@@ -76,15 +77,18 @@ NOT_APPLICABLE: dict[str, str] = {
         "the document is generated for a later schema version than the one corrected"
     ),
     "TB2015-001 object groups 110 to 115": "octet string objects are not implemented",
-    "TB2016-002 secure authentication deficiencies": "secure authentication is not implemented",
     "TB2016-005 invalid floating point in device attributes": (
         "no attribute reported is floating point; the master reads a quiet NaN"
     ),
     "TB2017-001 certification procedure corrections": (
         "corrects the local mode tests, and outputs here have no local mode"
     ),
-    "TB2017-002 asymmetric update key change": "secure authentication is not implemented",
-    "TB2017-004 ASN.1 schema erratum": "secure authentication is not implemented",
+    "TB2017-002 asymmetric update key change": (
+        "update keys are pre-shared and are not changed remotely (D127)"
+    ),
+    "TB2017-004 ASN.1 schema erratum": (
+        "update keys are pre-shared and are not changed remotely (D127)"
+    ),
     "TB2017-005 database synchronization and integrity polling": (
         "a requirement on masters; the integrity poll it relies on is in the procedures"
     ),
@@ -94,15 +98,15 @@ NOT_APPLICABLE: dict[str, str] = {
     "AN2010-001 handling state event data": "advice to system designers on event buffers",
     "AN2011-001 photovoltaic profile": "superseded by the DER profile",
     "AN2012-001 managing secure authentication updates": (
-        "secure authentication is not implemented"
+        "update keys are pre-shared and are not changed remotely (D127)"
     ),
     "AN2013-001 advanced photovoltaic profile": "superseded by the DER profile",
-    "AN2013-002 secure authentication tutorial": "secure authentication is not implemented",
+    "AN2013-002 secure authentication tutorial": "a tutorial; clause 7 is what is implemented",
     "AN2013-003 electric vehicle and storage profile": "a different profile from the one served",
     "AN2014-002 secure management of configuration": (
         "configuration is not reachable over the protocol at all"
     ),
-    "AN2017-001 secure authentication procurement": "secure authentication is not implemented",
+    "AN2017-001 secure authentication procurement": "advice to purchasers",
     "AN2018-002 conformance procurement guidelines": "advice to purchasers",
 }
 
