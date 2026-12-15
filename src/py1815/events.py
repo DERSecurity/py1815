@@ -164,6 +164,17 @@ class AnalogOutputEvent:
     order: int = field(default=0, compare=False)
 
 
+@dataclass(frozen=True)
+class SecurityStatisticEvent:
+    """A security statistic that reached its event threshold (IEEE 1815-2012 7.6.1.4.2)."""
+
+    index: int
+    value: int
+    timestamp_ms: int
+    #: Where this event falls among every event recorded, across classes.
+    order: int = field(default=0, compare=False)
+
+
 #: Any kind of event. The buffers hold them together, because a class is a
 #: reporting priority rather than a data type -- a master asking for class 1
 #: wants everything assigned to class 1.
@@ -175,6 +186,7 @@ Event = (
     | CounterEvent
     | BinaryOutputEvent
     | AnalogOutputEvent
+    | SecurityStatisticEvent
 )
 
 #: The largest index an event block can prefix an object with, the wider of the
@@ -532,6 +544,24 @@ class EventBuffers:  # pylint: disable=too-many-public-methods
         event = CounterEvent(
             index,
             point,
+            timestamp_ms if timestamp_ms is not None else now_ms(),
+            order=self._next_order(),
+        )
+        self._buffer(event_class, event)
+        return event
+
+    def record_security_statistic(
+        self,
+        index: int,
+        value: int,
+        *,
+        event_class: EventClass,
+        timestamp_ms: int | None = None,
+    ) -> SecurityStatisticEvent:
+        """Record a security statistic event, which is reported as group 122."""
+        event = SecurityStatisticEvent(
+            self._checked_index(index),
+            value,
             timestamp_ms if timestamp_ms is not None else now_ms(),
             order=self._next_order(),
         )

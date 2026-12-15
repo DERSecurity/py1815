@@ -83,8 +83,9 @@ Two properties are deliberate and documented rather than defects:
   is *not* applied when it was configured, or that the peer allow-list admits an
   identity it should refuse, very much is.
 
-  Worth stating plainly now that controls exist: on a plaintext listener there is
-  no authentication, so anyone who can open the socket can command the equipment.
+  Worth stating plainly now that controls exist: on a plaintext listener without
+  Secure Authentication there is no authentication, so anyone who can open the
+  socket can command the equipment.
   That is a deployment decision rather than a defect in this library, and it is
   the reason an outstation reachable from anywhere it should not be belongs
   behind TLS with an allow-list.
@@ -92,9 +93,14 @@ Two properties are deliberate and documented rather than defects:
   provider says it owns is what this is for. A finding is a control that reaches
   a provider it should not have, or reaches it naming something other than what
   the master sent.
-- **No DNP3 Secure Authentication.** SAv5 is not implemented. Its absence is a
-  missing feature rather than a vulnerability, and requests for it belong in an
-  issue.
+- **A session without DNP3 Secure Authentication.** SAv5 is optional and off
+  unless the session is given it. A critical request carried out without a
+  challenge by a session that has it is a finding; the same request carried out by
+  a session without it is not. Remote update key change is not implemented, and
+  requests for it belong in an issue.
+- **The timing of the AES key wrap.** The AES used to unwrap session keys is
+  written in Python and is not constant-time (D125). A report that it is not is
+  not a finding on its own; a practical way to recover a key through it is.
 
 ## Supported versions
 

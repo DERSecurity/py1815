@@ -230,7 +230,7 @@ certification body:
 | Unsolicited responses (optional in the profile) | Implemented, off by default: `py1815-der run --unsolicited`, or `session(unsolicited=True)` |
 | Floating-point and time-stamped variations, and analog input deadbands that a master reads and writes | Implemented at `level=4` |
 | Device attributes (optional in the profile) | Implemented at `level=4` |
-| Secure authentication | Not implemented |
+| Secure authentication | Version 5 for the outstation, with pre-shared update keys: challenges, Aggressive Mode, session key changes and the security statistics. Remote update key change is not implemented. Checked against opendnp3's Secure Authentication master. See [Secure Authentication](https://dersecurity.github.io/py1815/outstation/#secure-authentication) |
 
 `py1815-der profile` writes the outstation's DNP3 Device Profile document (schema version
 2.12.00), generated from the running configuration: its point lists, limits and

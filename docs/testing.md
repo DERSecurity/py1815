@@ -106,6 +106,39 @@ That sweep is what found the outstation answering four of the five function
 codes the standard says must draw no response, which is the first thing the
 interoperability work turned up in the library rather than in the harness.
 
+### Secure Authentication is tested against opendnp3's master
+
+Secure Authentication is checked against the Secure Authentication master of
+opendnp3 2.1.0-RC5, the last release that carries it, built from source in
+Docker. `interop/opendnp3-sav5/check.py` runs that master and this outstation in
+two labeled containers on a private network, and checks that:
+
+- the master changes the session keys, then a direct operate and a select and
+  operate are each challenged, answered and carried out;
+- the master changes the session keys again when its interval ends, and a control
+  after the change succeeds;
+- the security statistics the master reads as group 121 equal the outstation's
+  own counts;
+- a master holding the wrong update key fails every key change, and its control
+  is never carried out;
+- a challenge reply replayed by a proxy in the middle, under a new challenge, is
+  refused and counted as an authentication failure.
+
+```bash
+docker build -t py1815-sav5/opendnp3-master:2.1.0-rc5 interop/opendnp3-sav5
+python interop/opendnp3-sav5/check.py
+```
+
+It is not part of continuous integration: the build takes several minutes and the
+image is large. Run it after any change to `secure_auth`, `keywrap` or the way
+the session hands fragments to them.
+
+opendnp3's master never sends an Aggressive Mode request, and no other
+independent master that does was available, so Aggressive Mode is checked only
+by the unit suite. The master is given the outstation's address as a number,
+because this release of opendnp3 connects a host name to port 20000 whatever port
+it is told.
+
 ### What the peers cannot check
 
 The Python bindings to opendnp3 store point values as bare scalars and discard
@@ -148,7 +181,8 @@ was correct when it was maintained, and the wire format has not moved. This
 library also took two things from it directly. The ten-second default for how
 long a select stays armed is opendnp3's. So is the name `TOO_MANY_OPS` for
 control status 8: other spellings circulate, and the one that interoperates is
-the one opendnp3 publishes.
+the one opendnp3 publishes. The Secure Authentication check builds opendnp3
+2.1.0-RC5 from its source, under the same license, and uses it only as a peer.
 
 ## Silence is tested as an input
 

@@ -284,14 +284,11 @@ the change is real and 3 should carry it in its own notes.
 
 ## Open
 
-- **Secure Authentication, group 120.** This is the change that lets the
-  outstation alter physical state, and the only thing in front of it is **D8**'s
-  TLS allow-list. IEEE 1815-2012 Table 7-7 lists `SELECT`, `OPERATE`,
-  `DIRECT_OPERATE` and `DIRECT_OPERATE_NR` as MANDATORY critical requests, which
-  is the standard naming these as the functions Secure Authentication exists
-  for. Out of scope here is a defensible answer; leaving it unmentioned is not,
-  and the `SECURITY.md` item under 7 documents the surface rather than deciding
-  this.
+- **Secure Authentication, group 120.** Done for the outstation, with pre-shared
+  update keys (D125 to D130). IEEE 1815-2012 Table 7-7 lists `SELECT`, `OPERATE`,
+  `DIRECT_OPERATE` and `DIRECT_OPERATE_NR` as mandatory critical requests, and a
+  session given Secure Authentication challenges each of them. A session without
+  it still has only **D8**'s TLS allow-list in front of its controls.
 - **Counter groups 20 and 21, and freeze.** Out of scope here, but
   `IMMED_FREEZE` sits in the same refused-function neighborhood, and "complete
   outstation" may be taken to include it. Deciding this needs the Level 2

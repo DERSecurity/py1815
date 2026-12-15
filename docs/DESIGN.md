@@ -2072,8 +2072,9 @@ the outputs (D115); "support for frozen analog inputs" false, since group 31 is 
 served; the manufacturer, product, versions and serial number from `DeviceInformation`, which the
 `identity` configuration fills; the subset attribute (variation 249) from the level, as
 `"4:"` with no test year because the library is not certified (A.1.40); the Secure
-Authentication version, the security statistics and the data set counts as zero, because
-none is implemented; variation 211 as text of no characters when there is no
+Authentication version and the number of security statistics as zero unless the session
+has Secure Authentication, which reports 5 and the statistics it keeps (D126), and the
+data set counts as zero, because none is implemented; variation 211 as text of no characters when there is no
 user-specific set, as TB2014-001 corrects A.1.3.2.3 to say (the standard names data type
 254, which is a list); the local timing accuracy (217) from
 `timing_accuracy_us`, one second by default, since only the host knows its clock; and the
@@ -2226,6 +2227,79 @@ deadband; this decision states the algorithm, as rule 3 of 3.4.1 asks.
 their value; a device whose counters report flag changes only cannot raise the events with
 normal flags they ask for, so the conformance device turns value changes on.
 
+**D125 -- AES and the AES key wrap are implemented here, in pure Python.** Secure
+Authentication unwraps session keys with the AES key wrap of RFC 3394 (IEEE 1815-2012
+7.6.1.2.1), and the standard library has HMAC and SHA-256 but no AES. D1 rules out a
+cryptography package, so `keywrap` carries the FIPS 197 cipher and the RFC 3394 wrap, checked
+against the published vectors of both and, through the interoperability check, against an
+OpenSSL-based master. The outstation only unwraps: it never encrypts data a master chose.
+*Trade-off:* table-driven AES in Python is not constant-time. A remote attacker sees at most
+one unwrap per session key change, which is too few observations for a timing attack across a
+network, but a deployment that needs a validated module must look elsewhere.
+
+**D126 -- Secure Authentication sits between reassembly and dispatch, and its timers run when
+a message arrives.** `SecureAuthentication` takes each reassembled request before the session
+acts on it and answers with the octets to send, the request to dispatch, or both; the session
+keeps the link, transport, sequence numbers and the dispatch it already had, and passes each
+fragment it sends back to the authenticator so that a master can challenge it (7.5.3). Like the
+session it does no I/O. The reply timeout and the session key interval (7.6.1.4.1, 7.6.1.4.5)
+are checked against the injected clock when the next message arrives rather than by a timer of
+their own: an expired challenge is discarded and counted as a reply timeout at that point, and
+expired keys are refused at that point, which is when either matters. The statistics of Table
+7-6 are served as group 121 variation 1 by index range and in every class 0 response (Table
+5-1); a statistic that passes its threshold is buffered as a group 122 variation 2 event in one
+configured class, class 3 by default, since group 122 belongs to class 1, 2 or 3. *Trade-off:*
+an expiry is noticed late when nothing arrives, so a reply timeout is counted when the master
+next speaks rather than two seconds after the challenge.
+
+**D127 -- Update keys are pre-shared; a request to change one remotely is refused.** The
+symmetric and asymmetric update key change methods (7.5.5.5, g120v8 and g120v10 to g120v15)
+need an authority this library does not model, and 7.6.1.4.9 lets a device support no remote
+method. Each such request is counted as a failed update key change and reported as a security
+event. A user certificate (g120v8) or a user status change (g120v10) is answered with error 8
+(update key change method not permitted), an update key change request (g120v11) with error 11
+(unknown user, since no authority ever added one), and the later messages of the exchange
+(g120v13 to g120v15) with error 1. Without an authority there are no roles to
+enforce (7.5.5.7): every configured user may perform every critical function. *Trade-off:*
+changing an update key means reconfiguring the outstation and every master that shares it.
+
+**D128 -- Challenge data is 16 octets by default.** TB2016-002 3.1.1.4 sets 4 to 64 octets for
+the challenge data of g120v1 and g120v5, and the setting accepts that range. Table 7-17's 32
+octets are for update key changes, which D127 leaves out. opendnp3 2.1, the independent master
+the interoperability check runs against, refuses a key status whose challenge data is longer
+than 16 octets, so the default is 16, which every master seen accepts and which is four times
+the minimum. *Trade-off:* a master that accepts longer data gets no more than 128 bits of
+challenge unless the setting is raised.
+
+**D129 -- An Aggressive Mode request is accepted when its CSQ is the expected one or later.**
+7.5.2.3.3 rule e has each Aggressive Mode request carry the next CSQ after the last challenge
+or Aggressive Mode request. A master that sends a request the outstation never received has
+moved its CSQ on, so the outstation accepts any CSQ from the expected one to 2^31 after it,
+then expects the next. An earlier CSQ, which is what a replay carries, fails authentication.
+The MAC covers the last challenge the outstation sent and the whole request, so a skipped
+number lets nothing through that was not authenticated. *Trade-off:* a gap in the CSQ is not
+reported.
+
+**D130 -- Where Table 7-8 leaves a choice, the outstation takes the stricter side.**
+
+- A critical request arriving by broadcast cannot be challenged, so it is not carried out, and
+  is reported as an anomaly.
+- An error object is sent only while Error Messages Sent stays at or under its maximum
+  (7.5.2.4); past it the error is withheld and the request goes unanswered.
+- A session key change that fails to unwrap or verify gets no response (TB2016-002 3.1.2.2).
+- A key status request from a user not configured is answered with key status AUTH_FAIL and
+  key wrap algorithm 0 (TB2016-002 3.1.2.3).
+- A lost connection invalidates session keys in use (7.4.1.7.1) and is reported only when
+  keys were in use or a challenge was pending.
+- Table 7-8 row 11 lets an outstation close the connection when rekeys due to authentication
+  failure pass their maximum. This one reports a security event and keeps the connection, since
+  the master reconnects at once and the event is what reaches a human.
+- The mandatory critical functions of Table 7-7 are always challenged; the optional ones are
+  challenged only when configured.
+
+*Trade-off:* a master that relies on the connection closing after repeated rekeys sees it stay
+open.
+
 ## Layering
 
 Each layer is testable without the ones above it, and the session does no I/O.
@@ -2242,6 +2316,10 @@ Each layer is testable without the ones above it, and the session does no I/O.
   object data is parsed as far as its first object header; walking further needs the width of
   every group and variation, which the map knows and this layer does not.
 - `session` holds what is true of a conversation rather than of a frame.
+- `keywrap` is AES and the AES key wrap of RFC 3394, and knows nothing of DNP3 (D125).
+- `secure_auth` is the outstation's side of Secure Authentication: it decides whether a
+  request may be acted on and builds the group 120 responses, and knows nothing of frames,
+  segments or what a request does (D126).
 - `decode` reads objects and knows nothing of who asked for them.
 - `attributes` encodes and decodes the device attributes of group 0 and holds the ones an
   outstation reports; it knows nothing of where a value comes from, and the session
