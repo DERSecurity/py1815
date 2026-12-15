@@ -753,6 +753,19 @@ class TestThePointLists:
         assert _additions(root)
         assert not [text for text in _additions(root) if "g41" in text]
 
+    @pytest.mark.parametrize("controllable", [None, lambda point: True], ids=["default", "all"])
+    def test_an_outstation_with_no_analog_outputs_offers_none_of_their_commands(self, controllable):
+        binding = Binding()
+        binding.read(Kind.BI, 0, lambda: False)
+        binding.output(Kind.BO, 0)
+        outstation = DerOutstation(load.resolve(small(), units(0)), binding, strict=False)
+        root = device_profile.build(outstation, outstation.session(), controllable=controllable)
+        assert 12 in _groups(root)
+        assert 41 not in _groups(root)
+        assert root.find(".//d:maxObjectsInCROBControlRequest", NS) is not None
+        assert root.find(".//d:maxObjectsInAnalogOutputControlRequest", NS) is None
+        assert not [text for text in _additions(root) if "g41" in text]
+
     def test_a_read_only_outstation_claims_no_analog_output_commands(self):
         outstation, _ = _monitor()
         root = device_profile.build(outstation, outstation.session())

@@ -1471,7 +1471,7 @@ def _controlled(
     if not facts.controls:
         return frozenset()
     if controllable is None:
-        return _OUTPUT_KINDS
+        return frozenset(kind for kind in _OUTPUT_KINDS if served[kind])
     return frozenset(
         kind for kind in _OUTPUT_KINDS if any(controllable(point) for point in served[kind])
     )
