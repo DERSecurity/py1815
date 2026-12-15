@@ -9,6 +9,68 @@ carry a breaking change, and the release note says so explicitly.
 
 Nothing yet.
 
+## [1.1.0] - 2026-12-15
+
+### Added
+
+- **The repository is mirrored, read-only, to Codeberg at
+  <https://codeberg.org/DERSecurity/py1815> (#148).** A workflow pushes `main` and every
+  tag there after each change on GitHub, which gives the project a copy hosted in the EU.
+  Issues and pull requests stay on GitHub.
+
+- **The OpenSSF Scorecard checks now run on `main` and the score is public (#154).** A workflow
+  scores the repository's security practices after each push to `main` and weekly, publishes the
+  result to <https://scorecard.dev/viewer/?uri=github.com/DERSecurity/py1815>, and reports the
+  findings as code scanning alerts. The README shows the score as a badge, beside the project's
+  OpenSSF Best Practices badge (<https://www.bestpractices.dev/projects/17411>).
+
+- **The parsers that read network octets are fuzzed with ClusterFuzzLite, and the test workflow
+  measures branch coverage (#155).** Four Atheris targets in `fuzz/` cover the link frame parser
+  and stream reader, transport reassembly, request, response and object parsing, and a whole
+  outstation session. Each treats an exception its parser does not raise for malformed input, a
+  hang, or growing memory as a finding, and checks round-trip and well-formed-output properties.
+  The `fuzz` workflow runs them for ten minutes on pushes to `main` that change the library, and
+  on demand, and builds them without running them on pull requests that change the targets or
+  their build. The build image is pinned by digest and kept current by Dependabot. The `test` job
+  reports branch coverage on Python 3.12. `docs/testing.md` explains how to run a target locally
+  in Docker.
+
+- **The Device Profile can state which outputs accept a control and that connections are filtered by address (#165).** `device_profile.build()` takes `controllable`, a predicate over the served outputs: an output it rejects is listed with no control operation, a type whose every output it rejects lists none of that type's commands, and when it rejects every output the document offers no control, as for a read-only outstation. `Identity(address_filter=...)` names the schema's choice for an address filter, such as `basedOnListOfIPAddresses`, and the document names no address. Left unset, `controllable` accepts every served output, and with no `address_filter` the document states `allowsAll`.
+
+### Changed
+
+- **The Rust interop peers stay on dnp3 1.7.x (#147).** dnp3 1.8.0 changes the crate's license to forbid using it to test another DNP3 implementation, which is what the Rust master and outstation do. Both now require `~1.7`, Dependabot ignores dnp3 1.8 and later, and the license links point at the 1.7.0 text.
+
+### Fixed
+
+- **The Device Profile claims analog output commands only where it offers analog output control (#165).** A document that offers none, such as a read-only outstation's or one that serves no analog output, no longer lists analog output commands among its notable additions, or a maximum number of analog outputs per control request.
+
+### Security
+
+- **The test and interop workflows run with a read-only token (#154).** Neither declared its
+  token permissions, so their jobs got the repository's default token, which can write. Both now
+  set `contents: read`, the only access their jobs use.
+
+  **The Rust interop outstation uses rustls 0.23.46 (#154).** Its lockfile pinned 0.23.45, which
+  four advisories cover (GHSA-vp88-798v-h67f, GHSA-w44r-93j7-qv28, GHSA-c8m5-c952-6cm4,
+  GHSA-h2v8-394m-p7vv). The outstation is a test peer in `interop/` and is not part of the
+  package.
+
+- **The dependencies CI fetches are pinned (#156).** Each GitHub Action is referenced by the
+  commit hash of its latest release in the major version it was on, with the version in a
+  comment. The Docker image's Python base and the image the 32-bit test job runs in are pinned
+  to the digest of their multi-platform index. The tools CI installs with pip (`build`,
+  `hatchling`, `pytest`, `pytest-asyncio`, `jsonschema`, `twine`, and the opendnp3 bindings the
+  interop jobs use) come from hash-checked files in `requirements/`, installed with
+  `--require-hashes`. py1815 itself is installed with `--no-deps`, which leaves nothing out
+  because it has no runtime dependencies, and is built without build isolation so the build
+  backend is the hash-checked one. The interop jobs build the Rust peers with a fixed Rust
+  release instead of the latest stable one. Dependabot keeps the action, image and pip pins
+  current; the Rust release is raised by hand. Not pinned: the packages the interop jobs
+  install with `apt-get` from the runner's Ubuntu archive, and the Maven plugins of the Java
+  peer, which its `pom.xml` names by version. The images and the installed package are
+  otherwise unchanged.
+
 ## [1.0.0] - 2026-11-12
 
 The first stable release: from here on, a breaking change takes a new major version. It
