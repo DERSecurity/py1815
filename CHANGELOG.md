@@ -35,11 +35,15 @@ Nothing yet.
   reports branch coverage on Python 3.12. `docs/testing.md` explains how to run a target locally
   in Docker.
 
-- **The Device Profile can state which outputs accept a control and that connections are filtered by address (#165).** `device_profile.build()` takes `controllable`, a predicate over the served outputs: an output it rejects is listed with no control operation, a type whose every output it rejects lists none of that type's commands, and when it rejects every output the document offers no control, as for a read-only outstation. `Identity(address_filter=...)` names the schema's choice for an address filter, such as `basedOnListOfIPAddresses`, and the document names no address. Both default to the document as it was. A document that offers no analog output control, such as a read-only outstation's or one that serves no analog output, no longer lists analog output commands among its notable additions, or a maximum number of analog outputs per control request.
+- **The Device Profile can state which outputs accept a control and that connections are filtered by address (#165).** `device_profile.build()` takes `controllable`, a predicate over the served outputs: an output it rejects is listed with no control operation, a type whose every output it rejects lists none of that type's commands, and when it rejects every output the document offers no control, as for a read-only outstation. `Identity(address_filter=...)` names the schema's choice for an address filter, such as `basedOnListOfIPAddresses`, and the document names no address. Left unset, `controllable` accepts every served output, and with no `address_filter` the document states `allowsAll`.
 
 ### Changed
 
 - **The Rust interop peers stay on dnp3 1.7.x (#147).** dnp3 1.8.0 changes the crate's license to forbid using it to test another DNP3 implementation, which is what the Rust master and outstation do. Both now require `~1.7`, Dependabot ignores dnp3 1.8 and later, and the license links point at the 1.7.0 text.
+
+### Fixed
+
+- **The Device Profile claims analog output commands only where it offers analog output control (#165).** A document that offers none, such as a read-only outstation's or one that serves no analog output, no longer lists analog output commands among its notable additions, or a maximum number of analog outputs per control request.
 
 ### Security
 
