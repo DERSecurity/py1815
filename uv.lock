@@ -1160,7 +1160,7 @@ wheels = [
 
 [[package]]
 name = "py1815"
-version = "1.1.0"
+version = "1.2.0"
 source = { editable = "." }
 
 [package.optional-dependencies]
