@@ -2256,9 +2256,11 @@ allow-list is required") was among `tcpConnectionEstablishment`'s capabilities, 
 value was `allowsAll`, or the address filter alone (D125), even for an outstation behind the
 TLS listener, which refuses to start without `authorized_peers`. Which listener serves a
 session is held by the listener, not by the outstation or the session (D48), so
-`Identity.tls` says so. When it is set, the current value holds the TLS rule: alone, or after
-the address filter's element when there is one, since a master must then meet both. Neither
-names a certificate or an address. The default keeps the document as it was. Considered:
+`Identity.tls` says so. When it is set, the current value holds the TLS rule alone, or, when
+there is an address filter too, one `other` rule whose explanation states both, since a master
+must then meet both; the current value is an `xs:choice` and holds a single element, so the
+two cannot be listed side by side, and the combined rule is offered among the capabilities so
+the current value stays one of them. Neither names a certificate or an address. The default keeps the document as it was. Considered:
 having `build` take the server, which would couple the document to one listener class while a
 caller may run its own. *Trade-off:* one more statement taken on trust from the caller, against
 a document that says any address may connect to a listener that refuses all but the masters it

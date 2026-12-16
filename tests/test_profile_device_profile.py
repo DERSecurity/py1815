@@ -1064,11 +1064,13 @@ class TestWhoMayConnect:
         assert self._tags(current) == ["other"]
         assert "client certificate" in current[0].find("d:explanation", NS).text
 
-    def test_over_tls_behind_a_filter_both_rules_are_in_force(self, simulation):
+    def test_over_tls_behind_a_filter_one_rule_states_both(self, simulation):
         identity = Identity(tls=True, address_filter="basedOnIPAddress")
         current = self._current(simulation, identity)
-        assert self._tags(current) == ["basedOnIPAddress", "other"]
-        assert "client certificate" in current[1].find("d:explanation", NS).text
+        assert self._tags(current) == ["other"]
+        explanation = current[0].find("d:explanation", NS).text
+        assert "client certificate" in explanation
+        assert "basedOnIPAddress" in explanation
 
     @pytest.mark.parametrize("choice", [None, "basedOnListOfIPAddresses"])
     def test_each_rule_in_force_is_one_the_capabilities_offer(self, simulation, choice):

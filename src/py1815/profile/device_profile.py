@@ -818,8 +818,18 @@ _TLS_RULE = "Over TLS, a client certificate on an explicit allow-list is require
 def _connection_establishment(identity: Identity) -> tuple[str, list[Any]]:
     tls = ("other", [("explanation", _TLS_RULE)])
     filters: list[Any] = [identity.address_filter] if identity.address_filter is not None else []
-    current: list[Any] = [*filters, *([tls] if identity.tls else [])] or ["allowsAll"]
-    return _setting("tcpConnectionEstablishment", ["allowsAll", *filters, tls], current)
+    offered: list[Any] = ["allowsAll", *filters, tls]
+    if not identity.tls:
+        current: list[Any] = filters or ["allowsAll"]
+    elif not filters:
+        current = [tls]
+    else:
+        # currentValue is an xs:choice and holds one element, so one rule states both.
+        rule = f"{_TLS_RULE}, and the {identity.address_filter} address filter applies"
+        both = ("other", [("explanation", rule)])
+        offered.append(both)
+        current = [both]
+    return _setting("tcpConnectionEstablishment", offered, current)
 
 
 def _link(facts: SessionFacts) -> Items:

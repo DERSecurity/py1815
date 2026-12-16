@@ -452,8 +452,9 @@ holds them, so you state them:
 - **Whether the listener serves TLS.** The TLS listener here admits only a
   master whose client certificate is on its allow-list. Set
   `Identity(tls=True)` when the outstation is served over it: the document then
-  states that rule as in force, beside the address filter when there is one,
-  and names no certificate.
+  states that rule as in force and names no certificate. With an address
+  filter as well, the current value can hold only one element, so a single
+  rule states both, and the capabilities offer it too.
 
 ```python
 document = device_profile.build(
