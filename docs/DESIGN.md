@@ -2250,6 +2250,20 @@ that depends on state would answer differently from one moment to the next. *Tra
 statements the document takes on trust from its caller, against a document that offers
 controls the device refuses.
 
+**D126 -- The Device Profile states the TLS listener's certificate rule as in force when its
+caller says the listener serves TLS.** The rule ("over TLS, a client certificate on an explicit
+allow-list is required") was among `tcpConnectionEstablishment`'s capabilities, but its current
+value was `allowsAll`, or the address filter alone (D125), even for an outstation behind the
+TLS listener, which refuses to start without `authorized_peers`. Which listener serves a
+session is held by the listener, not by the outstation or the session (D48), so
+`Identity.tls` says so. When it is set, the current value holds the TLS rule: alone, or after
+the address filter's element when there is one, since a master must then meet both. Neither
+names a certificate or an address. The default keeps the document as it was. Considered:
+having `build` take the server, which would couple the document to one listener class while a
+caller may run its own. *Trade-off:* one more statement taken on trust from the caller, against
+a document that says any address may connect to a listener that refuses all but the masters it
+names.
+
 ## Layering
 
 Each layer is testable without the ones above it, and the session does no I/O.
