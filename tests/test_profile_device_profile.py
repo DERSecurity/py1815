@@ -995,6 +995,12 @@ class TestAgainstTheSchema:
         identity = Identity(address_filter=choice)
         assert _validate(device_profile.build(simulation.outstation, session, identity)) == []
 
+    @pytest.mark.parametrize("choice", [None, *device_profile.ADDRESS_FILTERS])
+    def test_it_validates_over_tls_with_and_without_a_filter(self, simulation, choice):
+        session = simulation.outstation.session()
+        identity = Identity(tls=True, address_filter=choice)
+        assert _validate(device_profile.build(simulation.outstation, session, identity)) == []
+
     def test_a_document_in_the_wrong_order_does_not(self, simulation):
         """The control: the validator is one that can say no."""
         root = _document(simulation)
@@ -1049,6 +1055,33 @@ class TestWhoMayConnect:
     def test_a_filter_the_schema_does_not_name_is_refused(self):
         with pytest.raises(ValueError, match="basedOnSubnet"):
             Identity(address_filter="basedOnSubnet")  # type: ignore[arg-type]
+
+    def _tags(self, elements) -> list[str]:
+        return [child.tag.split("}")[1] for child in elements]
+
+    def test_over_tls_the_certificate_rule_is_in_force(self, simulation):
+        current = self._current(simulation, Identity(tls=True))
+        assert self._tags(current) == ["other"]
+        assert "client certificate" in current[0].find("d:explanation", NS).text
+
+    def test_over_tls_behind_a_filter_one_rule_states_both(self, simulation):
+        identity = Identity(tls=True, address_filter="basedOnIPAddress")
+        current = self._current(simulation, identity)
+        assert self._tags(current) == ["other"]
+        explanation = current[0].find("d:explanation", NS).text
+        assert "client certificate" in explanation
+        assert "basedOnIPAddress" in explanation
+
+    @pytest.mark.parametrize("choice", [None, "basedOnListOfIPAddresses"])
+    def test_each_rule_in_force_is_one_the_capabilities_offer(self, simulation, choice):
+        session = simulation.outstation.session()
+        identity = Identity(tls=True, address_filter=choice)
+        root = device_profile.build(simulation.outstation, session, identity)
+        rendered = [
+            ElementTree.tostring(child) for child in root.find(self.PATH + "d:capabilities", NS)
+        ]
+        for child in root.find(self.PATH + "d:currentValue", NS):
+            assert ElementTree.tostring(child) in rendered
 
 
 class TestTheCommand:

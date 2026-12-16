@@ -150,6 +150,10 @@ class Identity:
     #: listener here has no such filter, so only the caller that adds one can
     #: say so, and which of the schema's choices fits it.
     address_filter: AddressFilter | None = None
+    #: Whether the listener serves TLS. The TLS listener here admits only a
+    #: master whose certificate is on its allow-list, and the session it serves
+    #: cannot tell which listener is in front of it, so the caller says so.
+    tls: bool = False
 
     def __post_init__(self) -> None:
         if self.address_filter is not None and self.address_filter not in ADDRESS_FILTERS:
@@ -813,13 +817,19 @@ _TLS_RULE = "Over TLS, a client certificate on an explicit allow-list is require
 
 def _connection_establishment(identity: Identity) -> tuple[str, list[Any]]:
     tls = ("other", [("explanation", _TLS_RULE)])
-    if identity.address_filter is None:
-        return _setting("tcpConnectionEstablishment", ["allowsAll", tls], ["allowsAll"])
-    return _setting(
-        "tcpConnectionEstablishment",
-        ["allowsAll", identity.address_filter, tls],
-        [identity.address_filter],
-    )
+    filters: list[Any] = [identity.address_filter] if identity.address_filter is not None else []
+    offered: list[Any] = ["allowsAll", *filters, tls]
+    if not identity.tls:
+        current: list[Any] = filters or ["allowsAll"]
+    elif not filters:
+        current = [tls]
+    else:
+        # currentValue is an xs:choice and holds one element, so one rule states both.
+        rule = f"{_TLS_RULE}, and the {identity.address_filter} address filter applies"
+        both = ("other", [("explanation", rule)])
+        offered.append(both)
+        current = [both]
+    return _setting("tcpConnectionEstablishment", offered, current)
 
 
 def _link(facts: SessionFacts) -> Items:

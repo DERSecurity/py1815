@@ -429,8 +429,8 @@ schema makes those optional, and an absent element reads as "not stated".
 Pass `statuses=` to `build` to list the command statuses your own bindings
 can return; the ones the session and builder answer with are listed already.
 
-Two facts belong to your bindings and your listener, and no object here holds
-them, so you state them:
+Three facts belong to your bindings and your listener, and no object here
+holds them, so you state them:
 
 - **Which outputs accept a control.** By default every served output lists the
   operations its type supports. A binding that refuses every control on some
@@ -449,12 +449,20 @@ them, so you state them:
   `"basedOnWildcardIPAddress"` or `"basedOnListOfWildcardIPAddresses"`
   (`device_profile.ADDRESS_FILTERS`). The document states that choice, which
   names no address.
+- **Whether the listener serves TLS.** The TLS listener here admits only a
+  master whose client certificate is on its allow-list. Set
+  `Identity(tls=True)` when the outstation is served over it: the document then
+  states that rule as in force and names no certificate. With an address
+  filter as well, the current value can hold only one element, so a single
+  rule states both, and the capabilities offer it too.
 
 ```python
 document = device_profile.build(
     outstation,
     session,
-    device_profile.Identity(vendor="Example Co", address_filter="basedOnListOfIPAddresses"),
+    device_profile.Identity(
+        vendor="Example Co", address_filter="basedOnListOfIPAddresses", tls=True
+    ),
     controllable=lambda point: (point.kind, point.index) not in STATUS_ONLY_OUTPUTS,
 )
 ```
