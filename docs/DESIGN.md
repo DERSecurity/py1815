@@ -2266,6 +2266,18 @@ caller may run its own. *Trade-off:* one more statement taken on trust from the 
 a document that says any address may connect to a listener that refuses all but the masters it
 names.
 
+**D127 -- OP-001 compares operating states read in one request.** It read each state point in
+a request of its own, and the outstation works out a value when the request arrives, so the
+states it compared came from different moments: a device moving from idle to generating
+between two reads showed BI18 and BI19 set at once, and failed a check it met at every moment
+(#172). `Bench.states` reads the points together and holds each to the same ONLINE requirement
+as `Bench.state`. One response is consistent, because the outstation builds its static values in
+one pass when the response begins (D33). When the outstation refuses the request whole and the
+ranges are read again one by one (D93), the states are no longer from one moment, and the
+result notes it. The checks that read a state after a command settles, or read before and
+after a change on purpose, keep their separate reads. *Trade-off:* a different request on the
+wire for this check, against failing a device for a transition it made while being read.
+
 ## Layering
 
 Each layer is testable without the ones above it, and the session does no I/O.

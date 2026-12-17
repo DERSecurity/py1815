@@ -82,6 +82,19 @@ def _faulty(
     return der.Simulation(reference, DerOutstation(points, binding))
 
 
+class _Moving(Loopback):
+    """A loopback whose device changes state after every request it answers."""
+
+    def __init__(self, session: Any, flip: Callable[[], None]) -> None:
+        super().__init__(session)
+        self._flip = flip
+
+    def _exchange(self, *args: Any, **kwargs: Any) -> Exchange:
+        exchange = super()._exchange(*args, **kwargs)
+        self._flip()
+        return exchange
+
+
 def _one(simulation: der.Simulation, points: PointMap, check: str, **options: Any) -> Result:
     return _in_process(simulation, points, checks=select([check]), **options).results[0]
 
@@ -398,6 +411,30 @@ class TestEachCheckCanFail:
         result = _one(_faulty(points, none_set), points, "OP-001")
         assert result.verdict is FAILED
         assert result.detail == "one of BI18 to BI22 is to be set, and none is"
+
+    def test_a_device_changing_state_between_requests_passes_operating_states(self):
+        device = _synthetic()
+        idle = [True]
+
+        def moving(binding: Binding, _reference: der.ReferenceDer) -> None:
+            binding.readers[(Kind.BI, 18)] = lambda: idle[0]
+            binding.readers[(Kind.BI, 19)] = lambda: not idle[0]
+
+        def flip() -> None:
+            idle[0] = not idle[0]
+
+        simulation = _faulty(device, moving)
+        loopback = _Moving(simulation.outstation.session(need_time=False), flip)
+        report = evaluate_loopback(
+            loopback,
+            device,
+            advance=simulation.advance,
+            checks=select(["OP-001"]),
+            commanding=True,
+        )
+        (result,) = report.results
+        assert result.verdict is PASSED, result.detail
+        assert result.requests == 1
 
     def test_switch_status_that_does_not_follow_fails_connect(self):
         points = _synthetic()
