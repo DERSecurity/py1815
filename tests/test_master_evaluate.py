@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import itertools
 import json
 import threading
 from collections.abc import Callable
@@ -93,6 +94,19 @@ class _Moving(Loopback):
         exchange = super()._exchange(*args, **kwargs)
         self._flip()
         return exchange
+
+
+class _RefusingRanges(Loopback):
+    """A loopback whose outstation refuses a read of binary inputs in more than one range.
+
+    The refusal is drawn by asking instead for BI11, which the outstation does not serve.
+    """
+
+    def read(self, *args: Any, **kwargs: Any) -> Exchange:
+        indices = sorted(kwargs.get("binary_inputs") or [])
+        if any(after - before > 1 for before, after in itertools.pairwise(indices)):
+            kwargs = {**kwargs, "binary_inputs": [11]}
+        return super().read(*args, **kwargs)
 
 
 def _one(simulation: der.Simulation, points: PointMap, check: str, **options: Any) -> Result:
@@ -435,6 +449,26 @@ class TestEachCheckCanFail:
         (result,) = report.results
         assert result.verdict is PASSED, result.detail
         assert result.requests == 1
+        assert not result.notes
+
+    def test_states_read_range_by_range_after_a_refusal_are_noted(self):
+        device = _synthetic()
+        simulation = der.build(device)
+        loopback = _RefusingRanges(simulation.outstation.session(need_time=False), level=3)
+        report = evaluate_loopback(
+            loopback,
+            device,
+            advance=simulation.advance,
+            checks=select(["OP-001"]),
+            commanding=True,
+        )
+        (result,) = report.results
+        assert result.verdict is PASSED, result.detail
+        # The refused read, then BI10, BI12 to BI15 and BI18 to BI22 on their own.
+        assert result.requests == 4
+        assert result.notes == (
+            "the states were read in more than one request, so not at one moment",
+        )
 
     def test_switch_status_that_does_not_follow_fails_connect(self):
         points = _synthetic()
