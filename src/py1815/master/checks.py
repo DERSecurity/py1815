@@ -258,9 +258,7 @@ def operating_states(bench: Bench) -> Plan[None]:
     supported = bench.supported_in(Kind.BI, STATES)
     if not supported:
         raise NotApplicable("the outstation serves none of the operating state points")
-    states: dict[int, bool] = {}
-    for point in supported:
-        states[point.index] = yield from bench.state(point)
+    states = yield from bench.states(supported)
     if BI_STARTED in states and BI_STOPPED in states:
         bench.require(
             not (states[BI_STARTED] and states[BI_STOPPED]),
