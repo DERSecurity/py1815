@@ -3,11 +3,19 @@
 # are enabled separately in the repository settings and still arrive as soon as
 # an advisory is published.
 #
-# Minor and patch releases are grouped into one pull request per ecosystem, so
-# a week of bumps costs one CI run. Every bump is still listed in that pull
-# request. Major releases get their own pull request because they are the ones
-# that can break the build.
+# Every version update, from every entry below, arrives in one pull request a
+# week, so a week of bumps costs one CI run and one review. Every bump is still
+# listed in that pull request. Major releases are included: when one breaks the
+# build, add an `ignore` rule for it to its entry until the code supports it, so
+# it does not hold back the rest of the week's updates.
 version: 2
+
+multi-ecosystem-groups:
+  dependencies:
+    schedule:
+      interval: weekly
+      day: monday
+
 updates:
   # uv.lock, which pins the versions CI tests against. Dependabot updates the
   # lock for every new release, and widens a range in pyproject.toml only when
@@ -20,60 +28,42 @@ updates:
   # those files twice.
   - package-ecosystem: uv
     directory: /
-    schedule:
-      interval: weekly
-      day: monday
-    groups:
-      python-minor-and-patch:
-        update-types: [minor, patch]
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
 
   - package-ecosystem: github-actions
     directory: /
-    schedule:
-      interval: weekly
-      day: monday
-    groups:
-      actions-minor-and-patch:
-        update-types: [minor, patch]
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
 
   # Base image of the master and outstation containers, pinned by digest.
   # Dependabot updates the tag and the digest together.
   - package-ecosystem: docker
     directory: /
-    schedule:
-      interval: weekly
-      day: monday
-    groups:
-      docker-minor-and-patch:
-        update-types: [minor, patch]
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
 
   # Image the test-arm32 job runs the unit suite in, pinned by digest. The job
   # reads it from this Dockerfile, which nothing builds.
   - package-ecosystem: docker
     directory: /.github/docker/test-arm32
-    schedule:
-      interval: weekly
-      day: monday
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
 
   # Base image of the ClusterFuzzLite build, pinned by digest. Dependabot
   # updates the digest when the image's latest tag moves.
   - package-ecosystem: docker
     directory: /.clusterfuzzlite
-    schedule:
-      interval: weekly
-      day: monday
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
 
   # Independent Rust peers that the interop workflow tests against.
   - package-ecosystem: cargo
     directories:
       - /interop/rust-master
       - /interop/rust-outstation
-    schedule:
-      interval: weekly
-      day: monday
-    groups:
-      cargo-minor-and-patch:
-        update-types: [minor, patch]
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
     # dnp3 1.8.0 and later are under a license that forbids using the crate to
     # test another DNP3 implementation, which is what these peers do.
     ignore:
