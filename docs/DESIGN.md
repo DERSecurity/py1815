@@ -2073,7 +2073,7 @@ served; the manufacturer, product, versions and serial number from `DeviceInform
 `identity` configuration fills; the subset attribute (variation 249) from the level, as
 `"4:"` with no test year because the library is not certified (A.1.40); the Secure
 Authentication version and the number of security statistics as zero unless the session
-has Secure Authentication, which reports 5 and the statistics it keeps (D126), and the
+has Secure Authentication, which reports 5 and the statistics it keeps (D129), and the
 data set counts as zero, because none is implemented; variation 211 as text of no characters when there is no
 user-specific set, as TB2014-001 corrects A.1.3.2.3 to say (the standard names data type
 254, which is a list); the local timing accuracy (217) from
@@ -2227,7 +2227,59 @@ deadband; this decision states the algorithm, as rule 3 of 3.4.1 asks.
 their value; a device whose counters report flag changes only cannot raise the events with
 normal flags they ask for, so the conformance device turns value changes on.
 
-**D125 -- AES and the AES key wrap are implemented here, in pure Python.** Secure
+**D125 -- The Device Profile takes, from its caller, which outputs accept a control and whether
+connections are filtered by address.** D48 has the document say only what it reads from the
+objects it describes, and both facts are held by no object here. A binding's check or apply
+function is code, so the builder cannot tell an output whose every control is refused (one
+that only reports a status, say) from one that accepts them; before this, every served output
+listed the operations of its type whenever the session took controls. And the listener admits
+any address, so a filter put in front of it was stated as `allowsAll`. `build` takes
+`controllable`, a predicate over the served outputs: one it rejects lists no control
+operation. A type whose every output it rejects lists none of its commands: no command rows
+in the implementation table, no maximum objects per control request, and, for analog
+outputs, no notable addition. When it rejects every output, the document offers no control,
+as for a read-only outstation (D65). `Identity.address_filter` names which of the schema's
+`tcpConnectionEstablishment` choices (`basedOnIPAddress`, `basedOnListOfIPAddresses`,
+`basedOnWildcardIPAddress`, `basedOnListOfWildcardIPAddresses`) the filter is. Each is an
+empty element, so the document names no address, because the document is handed on and the
+addresses are the site's. The caller names the choice, and a flag does not pick one, because
+whether a filter is a list, a wildcard or a single address is the caller's to know. Free text
+under `other` was considered and set aside: the schema has a choice for the rule, and a tool
+reading the document can check a choice. The defaults keep the document as it was. Considered: reading refusal from the binding
+by calling its check, which would run the caller's code to describe it, and which a check
+that depends on state would answer differently from one moment to the next. *Trade-off:* two
+statements the document takes on trust from its caller, against a document that offers
+controls the device refuses.
+
+**D126 -- The Device Profile states the TLS listener's certificate rule as in force when its
+caller says the listener serves TLS.** The rule ("over TLS, a client certificate on an explicit
+allow-list is required") was among `tcpConnectionEstablishment`'s capabilities, but its current
+value was `allowsAll`, or the address filter alone (D125), even for an outstation behind the
+TLS listener, which refuses to start without `authorized_peers`. Which listener serves a
+session is held by the listener, not by the outstation or the session (D48), so
+`Identity.tls` says so. When it is set, the current value holds the TLS rule alone, or, when
+there is an address filter too, one `other` rule whose explanation states both, since a master
+must then meet both; the current value is an `xs:choice` and holds a single element, so the
+two cannot be listed side by side, and the combined rule is offered among the capabilities so
+the current value stays one of them. Neither names a certificate or an address. The default keeps the document as it was. Considered:
+having `build` take the server, which would couple the document to one listener class while a
+caller may run its own. *Trade-off:* one more statement taken on trust from the caller, against
+a document that says any address may connect to a listener that refuses all but the masters it
+names.
+
+**D127 -- OP-001 compares operating states read in one request.** It read each state point in
+a request of its own, and the outstation works out a value when the request arrives, so the
+states it compared came from different moments: a device moving from idle to generating
+between two reads showed BI18 and BI19 set at once, and failed a check it met at every moment
+(#172). `Bench.states` reads the points together and holds each to the same ONLINE requirement
+as `Bench.state`. One response is consistent, because the outstation builds its static values in
+one pass when the response begins (D33). When the outstation refuses the request whole and the
+ranges are read again one by one (D93), the states are no longer from one moment, and the
+result notes it. The checks that read a state after a command settles, or read before and
+after a change on purpose, keep their separate reads. *Trade-off:* a different request on the
+wire for this check, against failing a device for a transition it made while being read.
+
+**D128 -- AES and the AES key wrap are implemented here, in pure Python.** Secure
 Authentication unwraps session keys with the AES key wrap of RFC 3394 (IEEE 1815-2012
 7.6.1.2.1), and the standard library has HMAC and SHA-256 but no AES. D1 rules out a
 cryptography package, so `keywrap` carries the FIPS 197 cipher and the RFC 3394 wrap, checked
@@ -2237,7 +2289,7 @@ OpenSSL-based master. The outstation only unwraps: it never encrypts data a mast
 one unwrap per session key change, which is too few observations for a timing attack across a
 network, but a deployment that needs a validated module must look elsewhere.
 
-**D126 -- Secure Authentication sits between reassembly and dispatch, and its timers run when
+**D129 -- Secure Authentication sits between reassembly and dispatch, and its timers run when
 a message arrives.** `SecureAuthentication` takes each reassembled request before the session
 acts on it and answers with the octets to send, the request to dispatch, or both; the session
 keeps the link, transport, sequence numbers and the dispatch it already had, and passes each
@@ -2252,7 +2304,7 @@ configured class, class 3 by default, since group 122 belongs to class 1, 2 or 3
 an expiry is noticed late when nothing arrives, so a reply timeout is counted when the master
 next speaks rather than two seconds after the challenge.
 
-**D127 -- Update keys are pre-shared; a request to change one remotely is refused.** The
+**D130 -- Update keys are pre-shared; a request to change one remotely is refused.** The
 symmetric and asymmetric update key change methods (7.5.5.5, g120v8 and g120v10 to g120v15)
 need an authority this library does not model, and 7.6.1.4.9 lets a device support no remote
 method. Each such request is counted as a failed update key change and reported as a security
@@ -2263,15 +2315,15 @@ event. A user certificate (g120v8) or a user status change (g120v10) is answered
 enforce (7.5.5.7): every configured user may perform every critical function. *Trade-off:*
 changing an update key means reconfiguring the outstation and every master that shares it.
 
-**D128 -- Challenge data is 16 octets by default.** TB2016-002 3.1.1.4 sets 4 to 64 octets for
+**D131 -- Challenge data is 16 octets by default.** TB2016-002 3.1.1.4 sets 4 to 64 octets for
 the challenge data of g120v1 and g120v5, and the setting accepts that range. Table 7-17's 32
-octets are for update key changes, which D127 leaves out. opendnp3 2.1, the independent master
+octets are for update key changes, which D130 leaves out. opendnp3 2.1, the independent master
 the interoperability check runs against, refuses a key status whose challenge data is longer
 than 16 octets, so the default is 16, which every master seen accepts and which is four times
 the minimum. *Trade-off:* a master that accepts longer data gets no more than 128 bits of
 challenge unless the setting is raised.
 
-**D129 -- An Aggressive Mode request is accepted when its CSQ is the expected one or later.**
+**D132 -- An Aggressive Mode request is accepted when its CSQ is the expected one or later.**
 7.5.2.3.3 rule e has each Aggressive Mode request carry the next CSQ after the last challenge
 or Aggressive Mode request. A master that sends a request the outstation never received has
 moved its CSQ on, so the outstation accepts any CSQ from the expected one to 2^31 after it,
@@ -2280,7 +2332,7 @@ The MAC covers the last challenge the outstation sent and the whole request, so 
 number lets nothing through that was not authenticated. *Trade-off:* a gap in the CSQ is not
 reported.
 
-**D130 -- Where Table 7-8 leaves a choice, the outstation takes the stricter side.**
+**D133 -- Where Table 7-8 leaves a choice, the outstation takes the stricter side.**
 
 - A critical request arriving by broadcast cannot be challenged, so it is not carried out, and
   is reported as an anomaly.
@@ -2316,10 +2368,10 @@ Each layer is testable without the ones above it, and the session does no I/O.
   object data is parsed as far as its first object header; walking further needs the width of
   every group and variation, which the map knows and this layer does not.
 - `session` holds what is true of a conversation rather than of a frame.
-- `keywrap` is AES and the AES key wrap of RFC 3394, and knows nothing of DNP3 (D125).
+- `keywrap` is AES and the AES key wrap of RFC 3394, and knows nothing of DNP3 (D128).
 - `secure_auth` is the outstation's side of Secure Authentication: it decides whether a
   request may be acted on and builds the group 120 responses, and knows nothing of frames,
-  segments or what a request does (D126).
+  segments or what a request does (D129).
 - `decode` reads objects and knows nothing of who asked for them.
 - `attributes` encodes and decodes the device attributes of group 0 and holds the ones an
   outstation reports; it knows nothing of where a value comes from, and the session

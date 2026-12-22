@@ -1192,7 +1192,7 @@ class Session:
                 Mode, before it is carried out; the session keys and the
                 security statistics are its state. A master reads the
                 statistics as group 121, in every class 0 read, and their
-                events as group 122 (D126). Without it the authentication
+                events as group 122 (D129). Without it the authentication
                 function codes are refused as unsupported.
             security_statistic_class: The event class security statistic
                 events are reported in: 1, 2 or 3, since group 122 may not be

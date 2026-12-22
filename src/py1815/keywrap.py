@@ -13,7 +13,7 @@ the FIPS 197 Appendix C vectors and the wrap to the RFC 3394 section 4 vectors.
 This is a table-driven implementation, so its timing depends on the key and the
 data. An outstation unwraps a session key once per key change, and a key change
 arrives at most as often as a master sends one, so the exposure is that of a
-remote timing attack on a handful of operations per key change. D125 records
+remote timing attack on a handful of operations per key change. D128 records
 the trade-off.
 
 Copyright 2026 DER Security Corp. Licensed under the Apache License, Version 2.0.

@@ -67,6 +67,18 @@ def _text(root: ElementTree.Element, path: str) -> str | None:
     return None if found is None else found.text
 
 
+def _additions(root: ElementTree.Element) -> list[str]:
+    """The notable additions the document claims."""
+    path = ".//d:notableAdditions/d:currentValue/d:notableAddition"
+    return [addition.text or "" for addition in root.iterfind(path, NS)]
+
+
+def _groups(root: ElementTree.Element) -> set[int]:
+    """The object groups the implementation table lists."""
+    path = "d:referenceDevice/d:implementationTable/d:table/d:supportedVariation/d:objectGroup"
+    return {int(group.text or "") for group in root.iterfind(path, NS)}
+
+
 class Sender:
     """Sends application fragments to one session under advancing sequence numbers."""
 
@@ -585,7 +597,9 @@ class TestThePointLists:
         }
         assert root.find(".//d:controlStatusCodesSupported", NS) is None
 
-    def _small(self, policy=None, deadband: float | None = None) -> ElementTree.Element:
+    def _small(
+        self, policy=None, deadband: float | None = None, **build_options
+    ) -> ElementTree.Element:
         binding = Binding()
         binding.read(Kind.BI, 0, lambda: False)
         binding.read(Kind.AI, 1, lambda: 1.0, deadband=deadband)
@@ -598,7 +612,7 @@ class TestThePointLists:
         outstation = DerOutstation(
             load.resolve(small(), units(0)), binding, strict=False, event_policy=policy
         )
-        return device_profile.build(outstation, outstation.session())
+        return device_profile.build(outstation, outstation.session(), **build_options)
 
     def _point(self, root, kind: Kind, index: int) -> ElementTree.Element:
         for point in root.findall("d:referenceDevice/d:dataPointsList/" + self.PATHS[kind], NS):
@@ -695,6 +709,67 @@ class TestThePointLists:
         assert {c.tag.split("}")[1] for c in binary} >= {"supportLatchOn", "supportTrip"}
         analog = self._point(root, Kind.AO, 0)
         assert _text(analog, "d:minTransmittedValue") == "-1000"
+
+    def _operations(self, root, kind: Kind, index: int) -> set[str]:
+        listed = self._point(root, kind, index).find("d:supportedControlOperations", NS)
+        return {child.tag.split("}")[1] for child in listed}
+
+    def test_an_output_the_caller_says_refuses_control_lists_no_operations(self):
+        root = self._small(controllable=lambda point: point.kind is Kind.BO)
+        assert "supportSelectOperate" in self._operations(root, Kind.BO, 0)
+        # The analog output is still listed, for its status, with no operation.
+        assert self._operations(root, Kind.AO, 0) == set()
+        assert root.find(".//d:controlStatusCodesSupported", NS) is not None
+
+    def test_a_type_whose_every_output_refuses_control_offers_none_of_its_commands(self):
+        root = self._small(controllable=lambda point: point.kind is Kind.BO)
+        assert {10, 12, 40} <= _groups(root)
+        assert 41 not in _groups(root)
+        assert root.find(".//d:maxObjectsInCROBControlRequest", NS) is not None
+        assert root.find(".//d:maxObjectsInAnalogOutputControlRequest", NS) is None
+        assert not [text for text in _additions(root) if "g41" in text]
+
+    def test_the_other_type_refusing_control_offers_none_of_its_commands(self):
+        root = self._small(controllable=lambda point: point.kind is Kind.AO)
+        assert {10, 40, 41} <= _groups(root)
+        assert 12 not in _groups(root)
+        assert root.find(".//d:maxObjectsInCROBControlRequest", NS) is None
+        assert root.find(".//d:maxObjectsInAnalogOutputControlRequest", NS) is not None
+        assert [text for text in _additions(root) if "g41" in text]
+
+    def test_when_no_output_accepts_control_the_document_offers_none(self):
+        root = self._small(controllable=lambda point: False)
+        assert self._operations(root, Kind.BO, 0) == set()
+        assert self._operations(root, Kind.AO, 0) == set()
+        for absent in (
+            "controlStatusCodesSupported",
+            "maxObjectsInCROBControlRequest",
+            "maxObjectsInAnalogOutputControlRequest",
+        ):
+            assert root.find(f".//d:{absent}", NS) is None, absent
+        # Output status is still read; the command groups are gone.
+        assert {10, 40} <= _groups(root)
+        assert not _groups(root) & {12, 41}
+        assert _additions(root)
+        assert not [text for text in _additions(root) if "g41" in text]
+
+    @pytest.mark.parametrize("controllable", [None, lambda point: True], ids=["default", "all"])
+    def test_an_outstation_with_no_analog_outputs_offers_none_of_their_commands(self, controllable):
+        binding = Binding()
+        binding.read(Kind.BI, 0, lambda: False)
+        binding.output(Kind.BO, 0)
+        outstation = DerOutstation(load.resolve(small(), units(0)), binding, strict=False)
+        root = device_profile.build(outstation, outstation.session(), controllable=controllable)
+        assert 12 in _groups(root)
+        assert 41 not in _groups(root)
+        assert root.find(".//d:maxObjectsInCROBControlRequest", NS) is not None
+        assert root.find(".//d:maxObjectsInAnalogOutputControlRequest", NS) is None
+        assert not [text for text in _additions(root) if "g41" in text]
+
+    def test_a_read_only_outstation_claims_no_analog_output_commands(self):
+        outstation, _ = _monitor()
+        root = device_profile.build(outstation, outstation.session())
+        assert not [text for text in _additions(root) if "g41" in text]
 
     def _listed(self, root, kind: Kind) -> list[int]:
         path = "d:referenceDevice/d:dataPointsList/" + self.PATHS[kind]
@@ -900,6 +975,32 @@ class TestAgainstTheSchema:
         )
         assert _validate(device_profile.build(outstation, outstation.session())) == []
 
+    @pytest.mark.parametrize(
+        "controllable",
+        [
+            lambda point: False,
+            lambda point: point.kind is Kind.BO,
+            lambda point: point.kind is Kind.AO,
+        ],
+        ids=["none", "binary-only", "analog-only"],
+    )
+    def test_it_validates_when_the_caller_limits_control(self, simulation, controllable):
+        session = simulation.outstation.session()
+        root = device_profile.build(simulation.outstation, session, controllable=controllable)
+        assert _validate(root) == []
+
+    @pytest.mark.parametrize("choice", device_profile.ADDRESS_FILTERS)
+    def test_it_validates_with_each_address_filter(self, simulation, choice):
+        session = simulation.outstation.session()
+        identity = Identity(address_filter=choice)
+        assert _validate(device_profile.build(simulation.outstation, session, identity)) == []
+
+    @pytest.mark.parametrize("choice", [None, *device_profile.ADDRESS_FILTERS])
+    def test_it_validates_over_tls_with_and_without_a_filter(self, simulation, choice):
+        session = simulation.outstation.session()
+        identity = Identity(tls=True, address_filter=choice)
+        assert _validate(device_profile.build(simulation.outstation, session, identity)) == []
+
     def test_a_document_in_the_wrong_order_does_not(self, simulation):
         """The control: the validator is one that can say no."""
         root = _document(simulation)
@@ -919,6 +1020,68 @@ class TestAgainstTheSchema:
         built = der.build(load.load(REAL_TABLES, Composition(meters=1, inverters=1)), level=4)
         root = device_profile.build(built.outstation, built.outstation.session())
         assert _validate(root) == []
+
+
+class TestWhoMayConnect:
+    """The listener's own rule is stated, and a filter in front of it is too."""
+
+    PATH = "d:referenceDevice/d:configuration/d:networkConfig/d:tcpConnectionEstablishment/"
+
+    def _current(self, simulation, identity: Identity) -> list[ElementTree.Element]:
+        session = simulation.outstation.session()
+        root = device_profile.build(simulation.outstation, session, identity)
+        return list(root.find(self.PATH + "d:currentValue", NS))
+
+    def test_by_default_any_address_may_connect(self, simulation):
+        current = self._current(simulation, Identity())
+        assert [child.tag.split("}")[1] for child in current] == ["allowsAll"]
+
+    @pytest.mark.parametrize("choice", device_profile.ADDRESS_FILTERS)
+    def test_the_filter_the_caller_names_is_stated_and_names_no_address(self, simulation, choice):
+        identity = Identity(host="192.0.2.1", address_filter=choice)
+        current = self._current(simulation, identity)
+        assert [child.tag.split("}")[1] for child in current] == [choice]
+        assert not list(current[0])
+        assert current[0].text is None
+
+    def test_the_filter_is_offered_beside_the_listeners_own_rules(self, simulation):
+        session = simulation.outstation.session()
+        identity = Identity(address_filter="basedOnListOfIPAddresses")
+        root = device_profile.build(simulation.outstation, session, identity)
+        capabilities = root.find(self.PATH + "d:capabilities", NS)
+        offered = [child.tag.split("}")[1] for child in capabilities]
+        assert offered == ["allowsAll", "basedOnListOfIPAddresses", "other"]
+
+    def test_a_filter_the_schema_does_not_name_is_refused(self):
+        with pytest.raises(ValueError, match="basedOnSubnet"):
+            Identity(address_filter="basedOnSubnet")  # type: ignore[arg-type]
+
+    def _tags(self, elements) -> list[str]:
+        return [child.tag.split("}")[1] for child in elements]
+
+    def test_over_tls_the_certificate_rule_is_in_force(self, simulation):
+        current = self._current(simulation, Identity(tls=True))
+        assert self._tags(current) == ["other"]
+        assert "client certificate" in current[0].find("d:explanation", NS).text
+
+    def test_over_tls_behind_a_filter_one_rule_states_both(self, simulation):
+        identity = Identity(tls=True, address_filter="basedOnIPAddress")
+        current = self._current(simulation, identity)
+        assert self._tags(current) == ["other"]
+        explanation = current[0].find("d:explanation", NS).text
+        assert "client certificate" in explanation
+        assert "basedOnIPAddress" in explanation
+
+    @pytest.mark.parametrize("choice", [None, "basedOnListOfIPAddresses"])
+    def test_each_rule_in_force_is_one_the_capabilities_offer(self, simulation, choice):
+        session = simulation.outstation.session()
+        identity = Identity(tls=True, address_filter=choice)
+        root = device_profile.build(simulation.outstation, session, identity)
+        rendered = [
+            ElementTree.tostring(child) for child in root.find(self.PATH + "d:capabilities", NS)
+        ]
+        for child in root.find(self.PATH + "d:currentValue", NS):
+            assert ElementTree.tostring(child) in rendered
 
 
 class TestTheCommand:

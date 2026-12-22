@@ -84,10 +84,10 @@ NOT_APPLICABLE: dict[str, str] = {
         "corrects the local mode tests, and outputs here have no local mode"
     ),
     "TB2017-002 asymmetric update key change": (
-        "update keys are pre-shared and are not changed remotely (D127)"
+        "update keys are pre-shared and are not changed remotely (D130)"
     ),
     "TB2017-004 ASN.1 schema erratum": (
-        "update keys are pre-shared and are not changed remotely (D127)"
+        "update keys are pre-shared and are not changed remotely (D130)"
     ),
     "TB2017-005 database synchronization and integrity polling": (
         "a requirement on masters; the integrity poll it relies on is in the procedures"
@@ -98,7 +98,7 @@ NOT_APPLICABLE: dict[str, str] = {
     "AN2010-001 handling state event data": "advice to system designers on event buffers",
     "AN2011-001 photovoltaic profile": "superseded by the DER profile",
     "AN2012-001 managing secure authentication updates": (
-        "update keys are pre-shared and are not changed remotely (D127)"
+        "update keys are pre-shared and are not changed remotely (D130)"
     ),
     "AN2013-001 advanced photovoltaic profile": "superseded by the DER profile",
     "AN2013-002 secure authentication tutorial": "a tutorial; clause 7 is what is implemented",

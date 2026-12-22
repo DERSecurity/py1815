@@ -311,25 +311,32 @@ class Bench:
         self._made(readings.exchanges, f"a read of {listed}{more}")
         return readings
 
+    def _reported(self, reading: Reading) -> Reading:
+        self.require(reading.reported, f"{name(reading.point)} could not be read")
+        return reading
+
+    def _online(self, reading: Reading) -> Reading:
+        self._reported(reading)
+        flags = _flags(reading)
+        self.require(
+            flags is None or flags == AnalogQuality.ONLINE,
+            f"{name(reading.point)} is reported with flags 0x{flags or 0:02X}, "
+            "and not as ONLINE alone",
+        )
+        return reading
+
     def obtain(self, point: Point) -> Plan[Reading]:
         """Read one point and require the outstation to report it."""
         readings = yield from self.read([point])
-        reading = readings.readings[0]
-        self.require(reading.reported, f"{name(point)} could not be read")
-        return reading
+        return self._reported(readings.readings[0])
 
     def online(self, point: Point) -> Plan[Reading]:
         """Read a point and require it to be ONLINE with no other quality flag.
 
         A variation that carries no flags says the same thing.
         """
-        reading = yield from self.obtain(point)
-        flags = _flags(reading)
-        self.require(
-            flags is None or flags == AnalogQuality.ONLINE,
-            f"{name(point)} is reported with flags 0x{flags or 0:02X}, and not as ONLINE alone",
-        )
-        return reading
+        readings = yield from self.read([point])
+        return self._online(readings.readings[0])
 
     def offline(self, point: Point) -> Plan[Reading]:
         """Read a point and require it to carry a value and no quality flag at all."""
@@ -343,6 +350,21 @@ class Bench:
         """Return a binary point's state, which is required to be ONLINE."""
         reading = yield from self.online(point)
         return bool(reading.raw)
+
+    def states(self, points: Sequence[Point]) -> Plan[dict[int, bool]]:
+        """Return binary points' states by index, read together and each required to be ONLINE.
+
+        One request, so states that must agree are compared as the outstation
+        reported them at one moment. When the outstation refuses it whole and
+        the points are read again range by range (D93), that no longer holds,
+        and the report says so (D127).
+        """
+        readings = yield from self.read(points)
+        if len(readings.exchanges) > 1:
+            self.note("the states were read in more than one request, so not at one moment")
+        return {
+            reading.point.index: bool(self._online(reading).raw) for reading in readings.readings
+        }
 
     def value(self, point: Point) -> Plan[float]:
         """Return an analog point's value in engineering units, required to be ONLINE."""

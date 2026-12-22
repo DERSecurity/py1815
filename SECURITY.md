@@ -99,7 +99,7 @@ Two properties are deliberate and documented rather than defects:
   a session without it is not. Remote update key change is not implemented, and
   requests for it belong in an issue.
 - **The timing of the AES key wrap.** The AES used to unwrap session keys is
-  written in Python and is not constant-time (D125). A report that it is not is
+  written in Python and is not constant-time (D128). A report that it is not is
   not a finding on its own; a practical way to recover a key through it is.
 
 ## Supported versions

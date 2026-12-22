@@ -106,7 +106,7 @@ out, somewhere to keep what was read, and an interface to all of it.
 **Not in scope, and recorded so it is not assumed.**
 
 - Serial links and UDP.
-- Secure Authentication. The outstation implements it (D125 to D130); a master
+- Secure Authentication. The outstation implements it (D128 to D133); a master
   that authenticates is its own plan.
 - File transfer, data sets, virtual terminal, frozen analog
   inputs and octet strings, beyond reporting that one was received.

@@ -285,7 +285,7 @@ the change is real and 3 should carry it in its own notes.
 ## Open
 
 - **Secure Authentication, group 120.** Done for the outstation, with pre-shared
-  update keys (D125 to D130). IEEE 1815-2012 Table 7-7 lists `SELECT`, `OPERATE`,
+  update keys (D128 to D133). IEEE 1815-2012 Table 7-7 lists `SELECT`, `OPERATE`,
   `DIRECT_OPERATE` and `DIRECT_OPERATE_NR` as mandatory critical requests, and a
   session given Secure Authentication challenges each of them. A session without
   it still has only **D8**'s TLS allow-list in front of its controls.
