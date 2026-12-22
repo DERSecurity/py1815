@@ -961,8 +961,9 @@ class Service:
         """Make the context, and say a file that cannot be used is the caller's mistake."""
         try:
             return tls.context()
-        except (OSError, ssl.SSLError) as error:
-            # A missing or unreadable file, and not a connection that failed.
+        except (OSError, ssl.SSLError, ValueError) as error:
+            # A missing or unreadable file, or a policy this platform cannot
+            # apply, and not a connection that failed.
             raise BadRequest(f"tls: {error}") from None
 
     def _tasks(self, given: Any, manual: bool) -> Tasks:

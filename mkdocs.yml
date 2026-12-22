@@ -93,3 +93,4 @@ nav:
       - Protocol layers: reference/protocol.md
       - Observers: reference/observers.md
       - Traffic records: reference/traffic.md
+      - TLS policy: reference/tlspolicy.md

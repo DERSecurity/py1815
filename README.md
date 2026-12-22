@@ -174,7 +174,9 @@ asyncio.run(main())
 It polls, reads named points, takes unsolicited responses, sets the clock by either of the
 standard's procedures, sends broadcasts, operates outputs and writes a DER's settings by
 name; the service and the console command an outstation only when started with
-`--allow-control`. It connects over TCP or TLS, and `py1815.master.sync` is the same master
+`--allow-control`. It connects over TCP or TLS, with a TLS policy that names the versions,
+suites, key-exchange groups and signature schemes, or restricts the connection to TLS 1.3
+with ML-KEM key exchange and ML-DSA signatures. `py1815.master.sync` is the same master
 for a script with no event loop. `py1815-master poll` reads an outstation once and prints
 what it answered, and `py1815-master evaluate` runs the DER profile's test procedures
 against one and reports a verdict for each

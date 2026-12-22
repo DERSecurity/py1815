@@ -13,17 +13,21 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import re
 import ssl
 import sys
 from dataclasses import dataclass
+from typing import Any
 
 from py1815.decode import DecodedObject, PointType
 from py1815.master.api import Outstation
 from py1815.master.association import Exchange, Outcome
 from py1815.master.tasks import Tasks
 from py1815.master.tls import TlsSettings
+from py1815.observers import TlsSession
 from py1815.profile import load
 from py1815.profile.model import Kind, MapError, PointMap
+from py1815.tlspolicy import VERSIONS
 
 #: The groups counted in the report's first line, by what they hold.
 GROUP_NAMES = {1: "binary inputs", 20: "counters", 21: "frozen counters", 30: "analog inputs"}
@@ -41,6 +45,8 @@ class Poll:
     """What an integrity poll returned."""
 
     exchange: Exchange
+    #: What the TLS handshake agreed, or None over plain TCP.
+    tls: TlsSession | None = None
 
     @property
     def fragments(self) -> int:
@@ -101,6 +107,8 @@ async def integrity_poll(
         await outstation.connect()
     except OSError as error:
         raise PollError(f"cannot connect to {host}:{port}: {error}") from error
+    connection = outstation.connection
+    session = None if connection is None else connection.tls
     try:
         exchange = await outstation.integrity_poll()
     except OSError as error:
@@ -115,7 +123,7 @@ async def integrity_poll(
             f"no answer from {host}:{port} as outstation {outstation_address} "
             f"to master {master_address}"
         )
-    return Poll(exchange)
+    return Poll(exchange, session)
 
 
 def report(
@@ -129,6 +137,8 @@ def report(
         f"{where} answered in {poll.fragments} fragment(s): {counts}",
         f"  {len(poll.events)} event(s); indications 0x{iin.first:02X} 0x{iin.second:02X}",
     ]
+    if poll.tls is not None:
+        lines.append(f"  over TLS: {poll.tls}")
     if poll.exchange.outcome is not Outcome.COMPLETE:
         lines.append("  the response stopped before its final fragment")
     for unread in poll.exchange.undecoded:
@@ -160,19 +170,46 @@ def report(
     return lines
 
 
+#: The ``--tls-*`` flags, by the setting each gives.
+TLS_FLAGS = (
+    "ca",
+    "certificate",
+    "key",
+    "server_name",
+    "min_version",
+    "max_version",
+    "ciphers",
+    "ciphersuites",
+    "groups",
+    "sigalgs",
+    "pqc",
+)
+
+
+def tls_flags(args: argparse.Namespace) -> dict[str, Any]:
+    """Return the TLS settings the ``--tls-*`` flags give, leaving out those not given."""
+    given: dict[str, Any] = {}
+    for name in TLS_FLAGS:
+        value = getattr(args, f"tls_{name}", None)
+        if value is not None:
+            given[name] = value
+    return given
+
+
 def tls_settings(args: argparse.Namespace) -> TlsSettings | None:
     """Return the TLS settings the ``--tls-*`` flags give, or None for plain TCP."""
-    given = {
-        "ca": getattr(args, "tls_ca", None),
-        "certificate": getattr(args, "tls_certificate", None),
-        "key": getattr(args, "tls_key", None),
-        "server_name": getattr(args, "tls_server_name", None),
-    }
-    if not any(value is not None for value in given.values()):
+    given = tls_flags(args)
+    if not given:
         return None
-    return TlsSettings(
-        **{name: None if value is None else str(value) for name, value in given.items()}
-    )
+    return TlsSettings.from_mapping(given)
+
+
+def names(text: str) -> list[str]:
+    """Return the names in a comma- or colon-separated list, for an argument parser."""
+    listed = [each.strip() for each in re.split(r"[,:]", text)]
+    if not all(listed):
+        raise argparse.ArgumentTypeError(f"{text!r} has an empty name; separate names with commas")
+    return listed
 
 
 def add_tls_options(parser: argparse.ArgumentParser) -> None:
@@ -201,6 +238,57 @@ def add_tls_options(parser: argparse.ArgumentParser) -> None:
         default=None,
         metavar="NAME",
         help="the name the outstation's certificate is checked against (default: the host)",
+    )
+    parser.add_argument(
+        "--tls-min-version",
+        choices=VERSIONS,
+        default=None,
+        help="the lowest TLS version to use (default: 1.2)",
+    )
+    parser.add_argument(
+        "--tls-max-version",
+        choices=VERSIONS,
+        default=None,
+        help="the highest TLS version to use (default: 1.3)",
+    )
+    parser.add_argument(
+        "--tls-ciphers",
+        type=names,
+        default=None,
+        metavar="NAMES",
+        help="offer only these TLS 1.2 cipher suites, by OpenSSL name, comma-separated "
+        "(default: Python's list)",
+    )
+    parser.add_argument(
+        "--tls-ciphersuites",
+        type=names,
+        default=None,
+        metavar="NAMES",
+        help="offer only these TLS 1.3 cipher suites, by IANA name, comma-separated, "
+        "most preferred first (default: OpenSSL's list)",
+    )
+    parser.add_argument(
+        "--tls-groups",
+        type=names,
+        default=None,
+        metavar="NAMES",
+        help="offer only these key-exchange groups, comma-separated, most preferred first "
+        "(default: OpenSSL's list)",
+    )
+    parser.add_argument(
+        "--tls-sigalgs",
+        type=names,
+        default=None,
+        metavar="NAMES",
+        help="offer and accept only these signature schemes, comma-separated "
+        "(default: OpenSSL's list)",
+    )
+    parser.add_argument(
+        "--tls-pqc",
+        action="store_true",
+        default=None,
+        help="use TLS 1.3 with ML-KEM key exchange and ML-DSA signatures only; the "
+        "certificate must have an ML-DSA key (needs Python 3.15 and OpenSSL 3.5)",
     )
 
 

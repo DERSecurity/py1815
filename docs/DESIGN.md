@@ -2278,6 +2278,25 @@ result notes it. The checks that read a state after a command settles, or read b
 after a change on purpose, keep their separate reads. *Trade-off:* a different request on the
 wire for this check, against failing a device for a transition it made while being read.
 
+**D128 -- A TLS policy replaces a default list, never extends it, and refuses what the
+platform cannot apply.** The master's TLS settings name the versions, the TLS 1.2 and 1.3
+suites, the key-exchange groups and the signature schemes, and a `pqc` mode of TLS 1.3 with
+ML-KEM key exchange (FIPS 203) and ML-DSA signatures (FIPS 204) only. A list given is the
+whole list, so a setting means what it says and an operator can force one suite or one
+group; a list that added to the defaults could not remove a weak entry. Python before 3.15
+cannot set the TLS 1.3 suites, the groups or the signature schemes, and a setting that is
+asked for and quietly not applied would let a connection the operator meant to forbid go
+ahead, so on such a platform the context is refused with an error that names the setting.
+OpenSSL drops an unknown TLS 1.3 suite name without an error, so the suites are checked
+after they are set. `pqc` requires the master's certificate to carry an ML-DSA key. The
+check reads the key's algorithm identifier from the certificate's DER (RFC 5280 4.1) with a
+walk of its own, because the standard library does not report it and D1 rules out a parser
+from another package. The policy is its own module so the listener can take it too.
+Considered: a single OpenSSL cipher string, which reads as one setting but mixes aliases,
+exclusions and security levels, and cannot name groups or signature schemes. *Trade-off:*
+an operator who names a list must name everything they want, and the policy fields beyond
+the versions and TLS 1.2 suites do nothing but refuse on Python before 3.15.
+
 ## Layering
 
 Each layer is testable without the ones above it, and the session does no I/O.
@@ -2323,6 +2342,9 @@ Each layer is testable without the ones above it, and the session does no I/O.
   their tables.
 - `observers` defines the records the listener, the session and the master report to the
   host application, and knows nothing of sockets or frames.
+- `tlspolicy` checks a TLS policy and sets it on an `ssl.SSLContext`, and reads a
+  certificate's key algorithm from its DER. It knows nothing of DNP3, sockets or which end
+  of the connection it serves.
 - `envelope` is a copy of a published message envelope, and knows nothing of DNP3 beyond
   its name. `traffic` describes application fragments as the DNP3 traffic schema defines
   them, reading them with its own walk of the object headers and the object layouts `decode`
