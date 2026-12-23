@@ -265,6 +265,71 @@ That ordering is the substance rather than a detail: an admitted connection
 displaces the active one, so a peer authorized too late would take the
 association down on its way to being refused. See [D8](DESIGN.md).
 
+## Secure Authentication
+
+DNP3 Secure Authentication version 5 (IEEE 1815-2012 clause 7) proves that a
+critical request came from a master holding the session keys. It works over any
+connection, with or without TLS. Build a `SecureAuthentication` with the users
+and their pre-shared update keys, and give it to the session:
+
+```python
+from py1815.secure_auth import SecureAuthConfig, SecureAuthentication, SecureAuthUser
+
+auth = SecureAuthentication(
+    SecureAuthConfig(users=(SecureAuthUser(1, update_key),)),
+    observer=report_security_event,
+)
+session = Session(reader, control_provider=outputs, events=events, secure_authentication=auth)
+```
+
+`update_key` is 16 octets (AES-128 key wrap) or 32 (AES-256). It is a secret:
+load it from where the application keeps secrets, not from a configuration file.
+User 1 is the default user every master knows.
+
+What the session then does:
+
+- **Session keys.** A master asks for the key status (group 120 variation 4) and
+  sends new session keys wrapped in the update key (variation 6). The outstation
+  answers with the key status and a MAC over the key change. Until that
+  succeeds, every critical request is refused. Keys expire after the key change
+  interval (30 minutes by default) or after the key change count of
+  authenticated messages (2000), whichever comes first, and a lost connection or
+  a restart invalidates them.
+- **Challenges.** A critical request is answered with a challenge (group 120
+  variation 1) and carried out only after a reply whose MAC verifies against the
+  control session key. The critical requests are the mandatory ones of Table 7-7,
+  which include every control, write and restart and the enabling and disabling of
+  unsolicited responses, plus any of the optional ones, such as the freezes, named
+  in `extra_critical`. CONFIRM cannot be made critical. A reply with the wrong
+  MAC, user or challenge sequence number is answered with an error object
+  (variation 7). A reply that arrives after the reply timeout, or with no
+  challenge pending, as a replayed one does, is discarded without an answer. In
+  every case the request is not carried out.
+- **Aggressive Mode.** A master may put the authentication in the request itself
+  (variations 3 and 9) and skip the challenge, once it has answered a challenge
+  under the current session keys. `aggressive_mode=False` refuses this with
+  error 4.
+- **Statistics.** The security statistics of Table 7-6 are read as group 121 by
+  index and are in every class 0 response. When one passes its threshold and the
+  session has event buffers, the session buffers a group 122 event in
+  `security_statistic_class` (class 3 unless set). Each statistic keeps only its
+  newest event buffered, so traffic that moves the statistics cannot fill the
+  class. The statistics survive a restart of the session, and start again at 0
+  when the process starts.
+- **Security events.** The `observer` receives each event the standard has an
+  outstation log or bring to a human: an unexpected or discarded message, an
+  authentication failure, a reply timeout, an error from the master, a session
+  key change and its failure, expired session keys, too many key status
+  requests, authentication failures or rekeys past their maximum, a lost
+  connection while session keys were in use, and a refused update key change or
+  Aggressive Mode request. Each is also logged. A statistic passing its threshold
+  is reported as the group 122 event above, not to the `observer`.
+
+Update keys cannot be changed remotely: a request to change one, or a user's
+status, is refused with an error and reported. Change an update key by
+reconfiguring the outstation and the master together. See
+[D129 to D134](DESIGN.md) for the choices made where the standard leaves one.
+
 ## Reporting connections, requests and anomalies
 
 Give the listener a `connection_observer` to receive a record of each connection

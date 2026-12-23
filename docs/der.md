@@ -757,7 +757,7 @@ one the standard defines, exists.
 
 | Variation | What it reports | Where the value comes from |
 |---|---|---|
-| 209 to 215 | Secure Authentication version, security statistics, data sets | Zero: none of them is implemented. Variation 211 reports no user-specific attribute sets |
+| 209 to 215 | Secure Authentication version, security statistics, data sets | 209 and 210 are 5 and the number of security statistics when the session has [Secure Authentication](outstation.md#secure-authentication), and zero otherwise. Data sets are not implemented, so the others are zero. Variation 211 reports no user-specific attribute sets |
 | 216 | Most binary outputs in a control request | The response and request sizes |
 | 217, 218 | Timing accuracy, and how long it holds | `timing_accuracy_us`, and zero |
 | 219 to 239 | For each kind of point, whether it reports events, its highest index and its count | The points served and the event classes they can report in |

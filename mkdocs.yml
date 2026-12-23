@@ -87,6 +87,7 @@ nav:
       - Object catalog: reference/catalog.md
       - Device attributes: reference/attributes.md
       - Controls: reference/control.md
+      - Secure Authentication: reference/secure-auth.md
       - Events: reference/events.md
       - DER profile: reference/profile.md
       - Master: reference/master.md

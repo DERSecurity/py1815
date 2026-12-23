@@ -123,6 +123,7 @@ from py1815.events import (
     EventBuffers,
     EventClass,
     FrozenCounterEvent,
+    SecurityStatisticEvent,
 )
 from py1815.objects import (
     ANALOG_EVENT_SIZES,
@@ -164,6 +165,13 @@ from py1815.observers import (
     ProtocolAnomaly,
     RequestObserver,
     RequestRecord,
+)
+from py1815.secure_auth import (
+    GROUP_SECURITY_STATISTIC,
+    GROUP_SECURITY_STATISTIC_EVENT,
+    SecureAuthentication,
+    Statistic,
+    statistic_objects,
 )
 from py1815.transport import Reassembler, TransportError, segment
 
@@ -397,6 +405,10 @@ _ANALOG_OUTPUT_EVENT_VARIATION = 3
 _TIMED_ANALOG_OUTPUT_EVENTS = frozenset({3, 4, 7})
 _FLOAT_ANALOG_OUTPUT_EVENTS = frozenset({5, 7})
 
+#: The variation security statistic events are reported in when a class or
+#: variation 0 asks for the default: with time, for the reason the inputs are.
+_SECURITY_STATISTIC_EVENT_VARIATION = 2
+
 #: The event groups a master may read by name instead of by class, and the
 #: kind of event each one selects (D46). Group 22 is the counter change event.
 #: An outstation that records none answers a read of it with nothing, because
@@ -458,6 +470,9 @@ _EVENT_SIZES: dict[tuple[int, int], int] = {
     (GROUP_FROZEN_COUNTER_EVENT, 1): 5,
     (GROUP_FROZEN_COUNTER_EVENT, 5): 5 + TIME_SIZE,
     (GROUP_COUNTER_EVENT, 1): 5,
+    # Flag, association ID and count; then the time in variation 2 (A.47).
+    (GROUP_SECURITY_STATISTIC_EVENT, 1): 7,
+    (GROUP_SECURITY_STATISTIC_EVENT, 2): 7 + TIME_SIZE,
     (GROUP_BINARY_OUTPUT_EVENT, 1): 1,
     (GROUP_BINARY_OUTPUT_EVENT, 2): 1 + TIME_SIZE,
     **{
@@ -991,6 +1006,8 @@ class Session:
         output_events: Iterable[int] = (),
         double_bit_events: bool = False,
         attributes: DeviceAttributes | None = None,
+        secure_authentication: SecureAuthentication | None = None,
+        security_statistic_class: EventClass = EventClass.CLASS_3,
     ) -> None:
         """
         Args:
@@ -1169,6 +1186,17 @@ class Session:
                 fragments its responses to the size written. Without a store,
                 group 0 is answered as an object this outstation does not
                 have.
+            secure_authentication: DNP3 Secure Authentication version 5
+                (IEEE 1815-2012 clause 7) for this association. Every
+                critical request is challenged, or accepted in Aggressive
+                Mode, before it is carried out; the session keys and the
+                security statistics are its state. A master reads the
+                statistics as group 121, in every class 0 read, and their
+                events as group 122 (D130). Without it the authentication
+                function codes are refused as unsupported.
+            security_statistic_class: The event class security statistic
+                events are reported in: 1, 2 or 3, since group 122 may not be
+                assigned to no class or to class 0 (IEEE 1815-2012 Table 5-2).
 
         Raises:
             ValueError: An option is out of range, such as a ``max_response``
@@ -1176,6 +1204,10 @@ class Session:
         """
         #: Whether a read may name group 4.
         self._double_bit_events = double_bit_events
+        self._secure_auth = secure_authentication
+        self._statistic_class = security_statistic_class
+        if secure_authentication is not None and events is not None:
+            secure_authentication.statistic_event = self._record_statistic
         #: Called with each protocol anomaly, or None.
         self.anomaly_observer = anomaly_observer
         #: The connection the session is serving, set by the listener that
@@ -1297,6 +1329,9 @@ class Session:
             )
         for group in self._output_events:
             self._event_variations[group] = _OUTPUT_EVENT_VARIATIONS[group]
+        if secure_authentication is not None:
+            self._event_groups[GROUP_SECURITY_STATISTIC_EVENT] = SecurityStatisticEvent
+            self._event_variations[GROUP_SECURITY_STATISTIC_EVENT] = frozenset({0, 1, 2})
         self._deadbands = deadband_provider
         self._confirm_timeout = confirm_timeout
         self._restart_handler = restart_handler
@@ -1412,7 +1447,9 @@ class Session:
         # is on it: a master that commanded the restart is owed the answer,
         # and goes on being served on the connection it is still using.
         peer = self._peer
-        self.connection_reset()
+        # Not reported as a lost connection: the connection is still up, and
+        # the authenticator's own restart below sets its keys aside.
+        self._reset_connection(lost=False)
         self._peer = peer
         self._enabled.clear()
         self._announced = False
@@ -1430,6 +1467,9 @@ class Session:
         self._max_response = self._configured_response
         if self._attributes is not None:
             self._attributes.reset()
+        if self._secure_auth is not None:
+            # Session keys are not kept across a restart (IEEE 1815-2012 Table 7-18).
+            self._secure_auth.restart()
         # A written deadband is held in memory only (IEEE 1815-2012 11.9.1.3; D114).
         if self._deadbands is not None:
             self._deadbands.reset_deadbands()
@@ -1553,9 +1593,17 @@ class Session:
         master sends nothing until a master speaks on the new connection,
         and keeps what was enabled only if it is the same one.
         """
+        self._reset_connection(lost=True)
+
+    def _reset_connection(self, *, lost: bool) -> None:
+        """Forget the per-connection state; ``lost`` when the connection itself went."""
         self._awaited = None
         self._drop_held()
         self._resting = False
+        if self._secure_auth is not None and lost:
+            # A connection lost is a communications failure: the session keys
+            # it used are not trusted again (IEEE 1815-2012 7.4.1.7.1).
+            self._secure_auth.communications_failed()
         self._frames = link.FrameReader()
         self._reassembler.reset()
         self._broadcast_reassembler.reset()
@@ -2068,7 +2116,19 @@ class Session:
             return
         self._reported_elsewhere = False
         function = fragment[1]
-        if function in self._disabled:
+        if (
+            self._secure_auth is not None
+            and function in self._secure_auth.config.critical_functions
+        ):
+            # A broadcast is never answered, so it cannot be challenged and a
+            # critical one cannot be authenticated (IEEE 1815-2012 7.5.2.3.2).
+            logger.info("dnp3: broadcast function 0x%02X not acted on: not authenticated", function)
+            self._frame_anomaly(
+                AnomalyCode.BROADCAST_NOT_ACTED_ON,
+                f"broadcast function 0x{function:02X} not acted on: not authenticated",
+                frame,
+            )
+        elif function in self._disabled:
             logger.info("dnp3: broadcast function 0x%02X not acted on: disabled", function)
             self._frame_anomaly(
                 AnomalyCode.BROADCAST_NOT_ACTED_ON,
@@ -2244,6 +2304,8 @@ class Session:
         """Wrap an application fragment in transport segments and link frames."""
         if not fragment:
             return b""
+        if self._secure_auth is not None:
+            self._secure_auth.transmitted(fragment)
         control = link.control_byte(
             from_master=False, primary=True, function=link.PrimaryFunction.UNCONFIRMED_USER_DATA
         )
@@ -2305,6 +2367,19 @@ class Session:
         response, and names who sent it.
         """
         self._reported_elsewhere = False
+        if self._secure_auth is not None and held is None:
+            outcome = self._secure_auth.receive(fragment, self._indications())
+            if outcome.dispatch is None:
+                # A challenge, a key status, an error, or nothing at all: the
+                # request itself is not carried out (IEEE 1815-2012 Table 7-8).
+                self._report_request(
+                    fragment,
+                    outcome.response,
+                    origin=self._origin(),
+                    destination=self._outstation_address,
+                )
+                return outcome.response
+            fragment = outcome.dispatch
         response = self._dispatch_fragment(fragment)
         if response and self._broadcast is not None:
             response = self._report_broadcast(response, fragment)
@@ -3212,6 +3287,10 @@ class Session:
             blocks += own
         if waiting or not headers:
             blocks += self._provider_blocks(waiting)
+        if self._secure_auth is not None and any(h.event_class == 0 for h in headers):
+            # Every security statistic is in a class 0 read (IEEE 1815-2012 Table 5-1).
+            values = self._secure_auth.statistics()
+            blocks.append(statistic_objects(values, 0, len(values) - 1))
         return blocks
 
     def _provider_blocks(self, headers: Sequence[ObjectHeader]) -> list[bytes]:
@@ -3254,6 +3333,12 @@ class Session:
             UnknownObject: The qualifier selects nothing of this object.
             ParameterError: The count or the range names more than the object holds.
         """
+        if (
+            header.event_class is None
+            and header.group == GROUP_SECURITY_STATISTIC
+            and self._secure_auth is not None
+        ):
+            return self._statistics_object(header)
         if header.event_class is not None or (header.group, header.variation) not in _OWN_OBJECTS:
             return None
         if header.group == TIME_GROUP and self._time_source is not None:
@@ -3272,6 +3357,30 @@ class Session:
         if header.group == RESTART_GROUP and self._indications_read:
             return self._indications_object(header)
         return None
+
+    def _statistics_object(self, header: ObjectHeader) -> bytes:
+        """Group 121 variation 1 for the security statistics a read names (A.46.1)."""
+        assert self._secure_auth is not None
+        values = self._secure_auth.statistics()
+        last = len(values) - 1
+        if header.variation not in (0, 1):
+            raise UnknownObject(f"group 121 has no variation {header.variation}")
+        if header.qualifier is QualifierCode.ALL_OBJECTS:
+            start, stop = 0, last
+        elif header.start is not None and header.stop is not None:
+            start, stop = header.start, header.stop
+        else:
+            raise UnknownObject(
+                f"qualifier 0x{int(header.qualifier):02X} does not select security statistics"
+            )
+        if stop > last:
+            raise ParameterError(f"there are security statistics 0..{last}, not {stop}")
+        return statistic_objects(values, start, stop)
+
+    def _record_statistic(self, index: int, value: int) -> None:
+        """Buffer a security statistic event, which the session reports as group 122."""
+        if self._events is not None:
+            self._events.record_security_statistic(index, value, event_class=self._statistic_class)
 
     def _indications_object(self, header: ObjectHeader) -> bytes:
         """Group 80 variation 1 for the indexes a read names (Table 12-52).
@@ -3307,12 +3416,17 @@ class Session:
     def _attribute_view(self, store: DeviceAttributes) -> tuple[dict[int, Attribute], set[int]]:
         """Every attribute of set 0 now, and the variations a master may write.
 
-        The store's, and the three that belong to this session.
+        The store's, the three that belong to this session, and with Secure
+        Authentication the two that describe it.
         """
         view = store.snapshot()
         view[Variation.MAXIMUM_BINARY_OUTPUT_OBJECTS] = Attribute.unsigned(self._max_controls())
         view[Variation.MAXIMUM_TRANSMIT_FRAGMENT_SIZE] = Attribute.unsigned(self._max_response)
         view[Variation.MAXIMUM_RECEIVE_FRAGMENT_SIZE] = Attribute.unsigned(self._max_fragment)
+        if self._secure_auth is not None:
+            # A.1.1 and A.1.2: the version served, and the statistics of Table 7-6.
+            view[Variation.SECURE_AUTHENTICATION_VERSION] = Attribute.unsigned(5)
+            view[Variation.SECURITY_STATISTICS_PER_ASSOCIATION] = Attribute.unsigned(len(Statistic))
         return view, {*store.writable, Variation.MAXIMUM_TRANSMIT_FRAGMENT_SIZE}
 
     def _max_controls(self) -> int:
@@ -3677,7 +3791,7 @@ class Session:
         )
         return int(analog), encoded
 
-    def _event_blocks(
+    def _event_blocks(  # pylint: disable=too-many-branches
         self, chosen: Sequence[tuple[Event, int]], headers: Sequence[ObjectHeader]
     ) -> list[_Block]:
         """Events grouped into the blocks they travel in, in the order given.
@@ -3718,6 +3832,13 @@ class Session:
                     if variation == FROZEN_COUNTER_EVENT_VARIATION
                     else encode_counter(event.point)
                 )
+            elif isinstance(event, SecurityStatisticEvent):
+                group = GROUP_SECURITY_STATISTIC_EVENT
+                variation = named or _SECURITY_STATISTIC_EVENT_VARIATION
+                # Association ID 0: measured on this association (A.47.1.2.2).
+                encoded = struct.pack("<BHI", 0x01, 0, event.value)
+                if variation == 2:
+                    encoded += encode_time(event.timestamp_ms)
             elif isinstance(event, (CounterEvent, BinaryOutputEvent, AnalogOutputEvent)):
                 group, variation, encoded = _encode_change_event(event, named)
             else:

@@ -164,6 +164,17 @@ class AnalogOutputEvent:
     order: int = field(default=0, compare=False)
 
 
+@dataclass(frozen=True)
+class SecurityStatisticEvent:
+    """A security statistic that reached its event threshold (IEEE 1815-2012 7.6.1.4.2)."""
+
+    index: int
+    value: int
+    timestamp_ms: int
+    #: Where this event falls among every event recorded, across classes.
+    order: int = field(default=0, compare=False)
+
+
 #: Any kind of event. The buffers hold them together, because a class is a
 #: reporting priority rather than a data type -- a master asking for class 1
 #: wants everything assigned to class 1.
@@ -175,6 +186,7 @@ Event = (
     | CounterEvent
     | BinaryOutputEvent
     | AnalogOutputEvent
+    | SecurityStatisticEvent
 )
 
 #: The largest index an event block can prefix an object with, the wider of the
@@ -260,6 +272,9 @@ class EventBuffers:  # pylint: disable=too-many-public-methods
         #: newest is kept. What makes superseding one a lookup rather than a
         #: scan of every class on every reading.
         self._pending_analog: dict[int, AnalogEvent] = {}
+        #: The security statistic event each statistic has buffered. Only the
+        #: newest is kept, whatever ``analog_latest_only`` says.
+        self._pending_statistic: dict[int, SecurityStatisticEvent] = {}
         #: Whether the clock stamping events has been set. A session
         #: that asks its master for the time clears this until the
         #: time is written; binary events recorded meanwhile carry it.
@@ -381,6 +396,9 @@ class EventBuffers:  # pylint: disable=too-many-public-methods
         for index, pending in list(self._pending_analog.items()):
             if id(pending) in confirmed:
                 del self._pending_analog[index]
+        for index, statistic in list(self._pending_statistic.items()):
+            if id(statistic) in confirmed:
+                del self._pending_statistic[index]
 
     def _discard(self, event: Event) -> None:
         """Remove one event, found by identity, without rebuilding a buffer.
@@ -409,6 +427,11 @@ class EventBuffers:  # pylint: disable=too-many-public-methods
             self._forget(evicted)
         if isinstance(evicted, AnalogEvent) and self._pending_analog.get(evicted.index) is evicted:
             del self._pending_analog[evicted.index]
+        if (
+            isinstance(evicted, SecurityStatisticEvent)
+            and self._pending_statistic.get(evicted.index) is evicted
+        ):
+            del self._pending_statistic[evicted.index]
 
     @staticmethod
     def _checked_index(index: int) -> int:
@@ -535,6 +558,35 @@ class EventBuffers:  # pylint: disable=too-many-public-methods
             timestamp_ms if timestamp_ms is not None else now_ms(),
             order=self._next_order(),
         )
+        self._buffer(event_class, event)
+        return event
+
+    def record_security_statistic(
+        self,
+        index: int,
+        value: int,
+        *,
+        event_class: EventClass,
+        timestamp_ms: int | None = None,
+    ) -> SecurityStatisticEvent:
+        """Record a security statistic event, which is reported as group 122.
+
+        Each statistic keeps one event buffered, its newest, which replaces the
+        one before. Unauthenticated traffic moves several statistics toward
+        their thresholds, so keeping every event would let a sender push the
+        class's other events out of a full buffer (D130). The count only grows,
+        so the newest event says everything the older ones did.
+        """
+        event = SecurityStatisticEvent(
+            self._checked_index(index),
+            value,
+            timestamp_ms if timestamp_ms is not None else now_ms(),
+            order=self._next_order(),
+        )
+        superseded = self._pending_statistic.get(index)
+        if superseded is not None:
+            self._discard(superseded)
+        self._pending_statistic[index] = event
         self._buffer(event_class, event)
         return event
 
