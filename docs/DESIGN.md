@@ -2284,10 +2284,19 @@ Authentication unwraps session keys with the AES key wrap of RFC 3394 (IEEE 1815
 7.6.1.2.1), and the standard library has HMAC and SHA-256 but no AES. D1 rules out a
 cryptography package, so `keywrap` carries the FIPS 197 cipher and the RFC 3394 wrap, checked
 against the published vectors of both and, through the interoperability check, against an
-OpenSSL-based master. The outstation only unwraps: it never encrypts data a master chose.
-*Trade-off:* table-driven AES in Python is not constant-time. A remote attacker sees at most
-one unwrap per session key change, which is too few observations for a timing attack across a
-network, but a deployment that needs a validated module must look elsewhere.
+OpenSSL-based master. The outstation only unwraps: it never encrypts data a master chose. A
+session key change needs no authentication, and the only gate in front of the unwrap is a KSQ
+that a key status request, also unauthenticated, hands out. So anyone who can reach the
+outstation can have it unwrap data of their choosing, once per key status request and key
+change they send. The outstation therefore refuses wrapped data outside the sizes a valid key
+change can have before unwrapping it: the key length field, two session keys of 16 to 64
+octets and the key status last sent, padded to 8 octets, plus the 8 the wrap adds, which is
+at most 216 octets (A.45.6.2.2). The key schedule is expanded once per unwrap rather than
+once per block. *Trade-off:* table-driven AES in Python is not constant-time, and an attacker
+can repeat an unwrap of bounded cost as often as it sends a key change. That gives a timing
+attack across a network many observations, though each takes milliseconds of CPU and the
+attacker learns the result only as a refusal with no response. A deployment that needs a
+validated module, or constant-time AES, must look elsewhere.
 
 **D129 -- Secure Authentication sits between reassembly and dispatch, and its timers run when
 a message arrives.** `SecureAuthentication` takes each reassembled request before the session
@@ -2300,9 +2309,17 @@ their own: an expired challenge is discarded and counted as a reply timeout at t
 expired keys are refused at that point, which is when either matters. The statistics of Table
 7-6 are served as group 121 variation 1 by index range and in every class 0 response (Table
 5-1); a statistic that passes its threshold is buffered as a group 122 variation 2 event in one
-configured class, class 3 by default, since group 122 belongs to class 1, 2 or 3. *Trade-off:*
-an expiry is noticed late when nothing arrives, so a reply timeout is counted when the master
-next speaks rather than two seconds after the challenge.
+configured class, class 3 by default, since group 122 belongs to class 1, 2 or 3. Each
+statistic keeps only its newest event buffered: unauthenticated traffic moves several
+statistics toward their thresholds, and keeping every event would let a sender fill the class
+and push out the other events it holds. A restart sets the session keys and sequence numbers
+aside and keeps the statistics, which are always retained over a restart (Table 11-19), with
+each moving maximum taken again from the current count (7.5.2.2). It is not reported as a
+lost connection, since the connection did not go. *Trade-off:* an expiry is noticed late when
+nothing arrives, so a reply timeout is counted when the master next speaks rather than two
+seconds after the challenge. A master that does not read group 122 between two threshold
+crossings of one statistic sees only the later count. The statistics are held in memory, so
+they do not survive the process.
 
 **D130 -- Update keys are pre-shared; a request to change one remotely is refused.** The
 symmetric and asymmetric update key change methods (7.5.5.5, g120v8 and g120v10 to g120v15)
@@ -2347,7 +2364,9 @@ reported.
   failure pass their maximum. This one reports a security event and keeps the connection, since
   the master reconnects at once and the event is what reaches a human.
 - The mandatory critical functions of Table 7-7 are always challenged; the optional ones are
-  challenged only when configured.
+  challenged only when configured. CONFIRM cannot be configured: an outstation that treats a
+  confirm as critical puts its challenge in the response being confirmed (7.5.2.3.2 e), which
+  this one does not do, and a challenge sent on its own collides with that response.
 
 *Trade-off:* a master that relies on the connection closing after repeated rekeys sees it stay
 open.

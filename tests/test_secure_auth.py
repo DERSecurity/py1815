@@ -17,10 +17,11 @@ from collections.abc import Sequence
 import pytest
 from ied_harness import Fragment, TestMaster
 
+from py1815 import secure_auth
 from py1815.application import ObjectHeader
 from py1815.attributes import Attribute, DeviceAttributes, Variation
 from py1815.control import CommandStatus
-from py1815.events import EventBuffers
+from py1815.events import EventBuffers, EventClass
 from py1815.keywrap import wrap
 from py1815.secure_auth import (
     DEFAULT_THRESHOLDS,
@@ -75,24 +76,43 @@ def counting(n: int) -> bytes:
     return bytes(range(n))
 
 
+class Fresh:
+    """Challenge data that differs on every call, as the operating system's does."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def __call__(self, n: int) -> bytes:
+        self.calls += 1
+        return bytes((self.calls + i) & 0xFF for i in range(n))
+
+
 def build(**options: object) -> tuple[TestMaster, SecureAuthentication, Outputs, Clock, list]:
+    """A session with Secure Authentication and user 1.
+
+    ``buffers`` is an :class:`EventBuffers` to use, or False for none;
+    ``random`` replaces the counting challenge data. The rest are settings.
+    """
     clock = Clock()
     events: list[SecurityEvent] = []
-    config_options = {k: v for k, v in options.items() if k != "buffers"}
+    config_options = {k: v for k, v in options.items() if k not in ("buffers", "random")}
     auth = SecureAuthentication(
         SecureAuthConfig(users=(SecureAuthUser(1, UPDATE_KEY),), **config_options),  # type: ignore[arg-type]
         clock=clock,
         wall_clock=lambda: 0,
-        random=counting,
+        random=options.get("random", counting),  # type: ignore[arg-type]
         observer=events.append,
     )
     outputs = Outputs()
+    buffers = options.get("buffers", True)
     session = Session(
         Reader(),
         control_provider=outputs,
         clock=clock,
         secure_authentication=auth,
-        events=EventBuffers() if options.get("buffers", True) else None,
+        events=buffers
+        if isinstance(buffers, EventBuffers)
+        else (EventBuffers() if buffers else None),
     )
     return TestMaster(session), auth, outputs, clock, events
 
@@ -587,3 +607,391 @@ class TestDeviceAttributes:
         # Group 0 variation 209, range 0 to 0, unsigned of one octet: 5. Then
         # variation 210, the same: 18.
         assert reply.body == bytes.fromhex("00 D1 00 00 00 02 01 05 00 D2 00 00 00 02 01 12")
+
+
+def wrapped_key_change(
+    keys: MasterKeys, status: Fragment, *, key_length: int = 16, extra: bytes = b""
+) -> bytes:
+    """A g120v6 for ``status`` with session keys of ``key_length`` octets, then ``extra``."""
+    data = object_data(status)
+    length = struct.unpack_from("<H", data, 9)[0]
+    plain = struct.pack("<H", key_length) + bytes([0xC1] * key_length)
+    plain += bytes([0x3A] * key_length) + data[: 11 + length] + extra
+    plain += bytes(-len(plain) % 8)
+    payload = data[:4] + struct.pack("<H", keys.user) + wrap(keys.update_key, plain)
+    return keys.raw_fragment(0x20, g120(6, payload))
+
+
+def pending_challenge(keys: MasterKeys) -> tuple[bytes, Fragment]:
+    """Send a direct operate and return it with the challenge that answered it."""
+    critical = keys.raw_fragment(0x05, CROB)
+    (challenge,) = keys.send(critical)
+    assert challenge.octets[4:6] == bytes([120, 1])
+    return critical, challenge
+
+
+def answered(keys: MasterKeys) -> None:
+    """Authenticate one control by challenge and reply, as Aggressive Mode needs first."""
+    critical, challenge = pending_challenge(keys)
+    (response,) = keys.reply(challenge, critical)
+    assert response.function == 0x81
+
+
+class TestKeyChangeLimits:
+    def test_wrapped_data_longer_than_any_valid_key_change_is_not_unwrapped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        # A key change needs no authentication, so its size is checked before
+        # the costly unwrap (D128).
+        unwrapped: list[int] = []
+        real = secure_auth.unwrap
+
+        def counted(kek: bytes, ciphertext: bytes) -> bytes:
+            unwrapped.append(len(ciphertext))
+            return real(kek, ciphertext)
+
+        monkeypatch.setattr(secure_auth, "unwrap", counted)
+        master, auth, _, _, _ = build()
+        keys = MasterKeys(master)
+        status = keys.status()
+        data = object_data(status)
+        # KSQ 1, user 1, then 2,032 octets that are 254 blocks of "wrapped" data.
+        oversized = keys.raw_fragment(0x20, g120(6, data[:4] + b"\x01\x00" + bytes(2032)))
+        assert keys.send(oversized) == []
+        assert not unwrapped
+        assert auth.statistics()[Statistic.FAILED_SESSION_KEY_CHANGES] == 1
+
+    def test_one_block_more_than_the_largest_valid_key_change_is_not_unwrapped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        unwrapped: list[int] = []
+        real = secure_auth.unwrap
+
+        def counted(kek: bytes, ciphertext: bytes) -> bytes:
+            unwrapped.append(len(ciphertext))
+            return real(kek, ciphertext)
+
+        monkeypatch.setattr(secure_auth, "unwrap", counted)
+        master, auth, _, _, _ = build(challenge_data=64)
+        keys = MasterKeys(master)
+        # Two 64-octet keys and a 75-octet key status: 205 octets, padded to
+        # 208, and wrapped to 216. Eight more octets is one block too many.
+        assert keys.send(wrapped_key_change(keys, keys.status(), key_length=64)) != []
+        assert unwrapped == [216]
+        assert auth.key_status(1) is KeyStatus.OK
+        too_long = wrapped_key_change(keys, keys.status(), key_length=64, extra=bytes(8))
+        assert keys.send(too_long) == []
+        assert unwrapped == [216]
+        assert auth.key_status(1) is KeyStatus.AUTH_FAIL
+
+    def test_key_change_with_the_key_status_of_another_ksq_is_refused(self):
+        # 7.5.5.3: the KSQ of a key change is the one of the key status it answers.
+        master, auth, _, _, _ = build()
+        keys = MasterKeys(master)
+        fragment = wrapped_key_change(keys, keys.status())
+        # Byte 8 is the first octet of the KSQ: 1 becomes 2. The wrapped key
+        # status inside still carries KSQ 1.
+        changed = fragment[:8] + b"\x02" + fragment[9:]
+        assert keys.send(changed) == []
+        assert auth.key_status(1) is KeyStatus.AUTH_FAIL
+
+    def test_captured_key_change_replayed_after_a_restart_is_refused(self):
+        # KSQ starts again at 0 after a restart, so only the key status inside
+        # the wrapped data, with its fresh challenge data, tells the replay apart.
+        master, auth, _, _, _ = build(random=Fresh())
+        keys = MasterKeys(master)
+        keys.establish()
+        captured = keys.key_change
+        master.session.restart()
+        keys.status()
+        assert keys.send(captured) == []
+        assert auth.key_status(1) is KeyStatus.AUTH_FAIL
+
+    def test_valid_key_change_while_waiting_discards_the_pending_request(self):
+        # Table 7-8 row 24: applied, and the pending critical request is dropped.
+        master, auth, outputs, _, events = build()
+        keys = MasterKeys(master)
+        keys.establish()
+        # A key status request is discarded while a challenge waits, so the
+        # master asks before the critical request.
+        status = keys.status()
+        critical, challenge = pending_challenge(keys)
+        discarded = auth.statistics()[Statistic.DISCARDED_MESSAGES]
+        (status,) = keys.change(status)
+        assert object_data(status)[7] == KeyStatus.OK
+        assert not auth.waiting_for_reply
+        assert auth.statistics()[Statistic.SESSION_KEY_CHANGES] == 2
+        assert auth.statistics()[Statistic.FAILED_SESSION_KEY_CHANGES] == 0
+        assert auth.statistics()[Statistic.DISCARDED_MESSAGES] == discarded + 1
+        # The reply to the dropped challenge finds nothing to answer.
+        assert keys.reply(challenge, critical) == []
+        assert outputs.operated == []
+        kinds = [e.kind for e in events]
+        assert kinds.count(SecurityEventKind.SESSION_KEYS_CHANGED) == 2
+
+    def test_key_status_requests_count_across_key_changes(self):
+        # 7.6.1.4.6: the limit is per key change interval, so a master that
+        # rekeys each time it asks still reaches it.
+        master, _, _, _, events = build(max_key_status_requests=2)
+        keys = MasterKeys(master)
+        for _ in range(3):
+            keys.establish()
+        assert SecurityEventKind.KEY_STATUS_REQUESTS_EXCEEDED in [e.kind for e in events]
+
+
+class TestRestart:
+    def test_restart_keeps_the_security_statistics(self):
+        # Table 11-19: security statistics are retained over a restart.
+        master, auth, _, _, _ = build()
+        keys = MasterKeys(master)
+        keys.establish()
+        answered(keys)
+        before = auth.statistics()
+        master.session.restart()
+        assert auth.statistics() == before
+        assert before[Statistic.SUCCESSFUL_AUTHENTICATIONS] == 1
+        assert before[Statistic.TOTAL_MESSAGES_RECEIVED] == 4
+
+    def test_restart_is_not_reported_as_a_communications_failure(self):
+        master, auth, _, _, events = build()
+        MasterKeys(master).establish()
+        master.session.restart()
+        assert auth.key_status(1) is KeyStatus.NOT_INIT
+        assert SecurityEventKind.COMMUNICATIONS_FAILED not in [e.kind for e in events]
+
+    def test_restart_sets_each_moving_maximum_from_the_current_count(self):
+        # 7.5.2.2: after a restart, Max Authentication Failures is the count
+        # now plus the threshold, so earlier failures do not count twice.
+        master, auth, _, _, events = build(thresholds={Statistic.AUTHENTICATION_FAILURES: 2})
+        keys = MasterKeys(master)
+        keys.establish()
+        for _ in range(2):
+            critical, challenge = pending_challenge(keys)
+            keys.reply(challenge, critical, key=bytes(16))
+        master.session.restart()
+        keys.establish()
+        critical, challenge = pending_challenge(keys)
+        keys.reply(challenge, critical, key=bytes(16))
+        assert auth.statistics()[Statistic.AUTHENTICATION_FAILURES] == 3
+        assert auth.key_status(1) is KeyStatus.OK
+        assert SecurityEventKind.AUTHENTICATION_FAILURES_EXCEEDED not in [e.kind for e in events]
+
+
+class TestReplyRefusals:
+    @pytest.mark.parametrize("user", [0, 7])
+    def test_reply_naming_user_0_or_an_unknown_user_is_refused(self, user: int):
+        master, auth, outputs, _, _ = build()
+        keys = MasterKeys(master)
+        keys.establish()
+        critical, challenge = pending_challenge(keys)
+        payload = object_data(challenge)[:4] + struct.pack("<H", user)
+        payload += mac(CONTROL_KEY, challenge.octets, critical)
+        (error,) = keys.send(bytes([challenge.octets[0] & 0x0F | 0xC0, 0x20]) + g120(2, payload))
+        # g120v7: CSQ 1, the user the reply named, association 0, code 1.
+        assert object_data(error)[:9] == bytes.fromhex("01000000") + struct.pack(
+            "<H", user
+        ) + bytes.fromhex("0000 01")
+        assert outputs.operated == []
+        assert auth.statistics()[Statistic.AUTHENTICATION_FAILURES] == 1
+
+    def test_reply_timeouts_past_their_maximum_set_comm_fail(self):
+        # Table 7-8 row 8: Max Reply Timeouts exceeded is a communications failure.
+        master, auth, _, clock, events = build()
+        keys = MasterKeys(master)
+        keys.establish()
+        for _ in range(DEFAULT_THRESHOLDS[Statistic.REPLY_TIMEOUTS] + 1):
+            pending_challenge(keys)
+            clock.now += 3
+        assert auth.key_status(1) is KeyStatus.COMM_FAIL
+        assert auth.statistics()[Statistic.REPLY_TIMEOUTS] == 4
+        assert SecurityEventKind.COMMUNICATIONS_FAILED in [e.kind for e in events]
+
+    def test_rekeys_past_their_maximum_are_reported(self):
+        # Table 7-8 row 11: once rekeys due to authentication failure pass
+        # their maximum, the next excess is reported rather than rekeyed (D133).
+        master, auth, _, _, events = build(
+            thresholds={
+                Statistic.AUTHENTICATION_FAILURES: 1,
+                Statistic.REKEYS_DUE_TO_AUTH_FAILURE: 1,
+                Statistic.ERROR_MESSAGES_SENT: 100,
+            }
+        )
+        keys = MasterKeys(master)
+        keys.establish()
+        for _ in range(6):
+            critical, challenge = pending_challenge(keys)
+            keys.reply(challenge, critical, key=bytes(16))
+        kinds = [e.kind for e in events]
+        assert kinds.count(SecurityEventKind.AUTHENTICATION_FAILURES_EXCEEDED) == 2
+        assert kinds.count(SecurityEventKind.REKEYS_EXCEEDED) == 1
+        assert auth.statistics()[Statistic.REKEYS_DUE_TO_AUTH_FAILURE] == 2
+
+    def test_error_object_from_the_master_ends_the_pending_challenge(self):
+        # Table 7-8 row 13.
+        master, auth, _, _, events = build()
+        keys = MasterKeys(master)
+        keys.establish()
+        pending_challenge(keys)
+        # g120v7: CSQ 1, user 1, association 0, code 1, time 0.
+        error = g120(7, bytes.fromhex("01000000 0100 0000 01 000000000000"))
+        assert keys.send(keys.raw_fragment(0x21, error)) == []
+        assert not auth.waiting_for_reply
+        assert auth.statistics()[Statistic.ERROR_MESSAGES_RECEIVED] == 1
+        assert SecurityEventKind.ERROR_RECEIVED in [e.kind for e in events]
+
+    def test_function_0x21_without_an_error_object_leaves_the_challenge_pending(self):
+        master, auth, _, _, _ = build()
+        keys = MasterKeys(master)
+        keys.establish()
+        pending_challenge(keys)
+        # g120v4 (a key status request) is not an error object.
+        body = bytes([120, 4, 0x07, 1, 1, 0])
+        assert keys.send(keys.raw_fragment(0x21, body)) == []
+        assert auth.waiting_for_reply
+        assert auth.statistics()[Statistic.ERROR_MESSAGES_RECEIVED] == 0
+
+    def test_tb2016_002_master_challenge_longer_than_64_octets_is_not_answered(self):
+        # TB2016-002 3.1.1.4: challenge data is 4 to 64 octets.
+        master, auth, _, _, _ = build()
+        keys = MasterKeys(master)
+        keys.establish()
+        master.read(bytes.fromhex("3C 01 06"))
+        sent = auth.statistics()[Statistic.CRITICAL_MESSAGES_SENT]
+        head = bytes.fromhex("09000000 0100 04 01")
+        assert keys.send(keys.raw_fragment(0x20, g120(1, head + bytes(65)))) == []
+        assert auth.statistics()[Statistic.CRITICAL_MESSAGES_SENT] == sent
+        (reply,) = keys.send(keys.raw_fragment(0x20, g120(1, head + bytes(64))))
+        assert reply.octets[4:6] == bytes([120, 2])
+
+
+class TestAggressiveModeWhileWaiting:
+    def test_valid_aggressive_mode_request_replaces_a_pending_challenge(self):
+        # Table 7-8 row 17, with the CSQ of the pending challenge (7.5.2.3.3 rule d).
+        master, auth, outputs, _, _ = build()
+        keys = MasterKeys(master)
+        keys.establish()
+        answered(keys)
+        critical, challenge = pending_challenge(keys)
+        keys.challenge = challenge.octets
+        # A latch off (0x04) at index 1, so the request carried out is told apart.
+        other = bytes.fromhex("0C 01 17 01 01 04 01 00000000 00000000 00")
+        (response,) = keys.send(keys.aggressive(0x05, other, csq=2))
+        assert response.function == 0x81
+        assert response.body == other
+        assert not auth.waiting_for_reply
+        assert keys.reply(challenge, critical) == []
+        assert [c.index for c in outputs.operated] == [0, 1]
+
+    def test_aggressive_mode_confirm_is_processed_while_a_challenge_is_pending(self):
+        # Table 7-8 row 18: the confirm is processed and the challenge still waits.
+        master, auth, outputs, _, _ = build()
+        keys = MasterKeys(master)
+        keys.establish()
+        answered(keys)
+        critical, challenge = pending_challenge(keys)
+        keys.challenge = challenge.octets
+        assert keys.send(keys.aggressive(0x00, b"", csq=2)) == []
+        assert auth.waiting_for_reply
+        assert auth.statistics()[Statistic.SUCCESSFUL_AUTHENTICATIONS] == 2
+        (response,) = keys.reply(challenge, critical)
+        assert response.function == 0x81
+        assert len(outputs.operated) == 2
+
+    def test_invalid_aggressive_mode_request_while_waiting_is_discarded(self):
+        # Table 7-8 row 22: no error, and the challenge still waits.
+        master, auth, outputs, _, _ = build()
+        keys = MasterKeys(master)
+        keys.establish()
+        answered(keys)
+        _, challenge = pending_challenge(keys)
+        keys.challenge = challenge.octets
+        assert keys.send(keys.aggressive(0x05, CROB, csq=2, key=bytes(16))) == []
+        assert auth.waiting_for_reply
+        assert auth.statistics()[Statistic.AUTHENTICATION_FAILURES] == 1
+        assert len(outputs.operated) == 1
+
+    def test_invalid_aggressive_mode_requests_while_waiting_reach_max_failures(self):
+        # Rows 10 and 12: the failure counts toward Max Authentication Failures.
+        master, auth, _, _, events = build(thresholds={Statistic.AUTHENTICATION_FAILURES: 1})
+        keys = MasterKeys(master)
+        keys.establish()
+        answered(keys)
+        _, challenge = pending_challenge(keys)
+        keys.challenge = challenge.octets
+        for csq in (2, 3):
+            keys.send(keys.aggressive(0x05, CROB, csq=csq, key=bytes(16)))
+        assert auth.key_status(1) is KeyStatus.AUTH_FAIL
+        assert SecurityEventKind.AUTHENTICATION_FAILURES_EXCEEDED in [e.kind for e in events]
+
+    def test_aggressive_mode_during_the_first_challenge_is_refused(self):
+        # 7.5.2.3.4: Aggressive Mode is invalid until a reply has been received.
+        master, auth, outputs, _, _ = build()
+        keys = MasterKeys(master)
+        keys.establish()
+        _, challenge = pending_challenge(keys)
+        keys.challenge = challenge.octets
+        assert keys.send(keys.aggressive(0x05, CROB, csq=1)) == []
+        assert auth.waiting_for_reply
+        assert outputs.operated == []
+
+    def test_aggressive_mode_after_a_key_change_needs_a_new_reply(self):
+        # 7.5.2.3.4: new session keys need a challenge answered before Aggressive Mode.
+        master, auth, outputs, _, _ = build()
+        keys = MasterKeys(master)
+        keys.establish()
+        answered(keys)
+        keys.establish()
+        (error,) = keys.send(keys.aggressive(0x05, CROB, csq=2))
+        assert object_data(error)[8] == 1
+        assert len(outputs.operated) == 1
+        assert auth.statistics()[Statistic.AUTHENTICATION_FAILURES] == 1
+
+    def test_aggressive_mode_with_a_malformed_mac_trailer_is_refused(self):
+        # A.45.9: g120v9, qualifier 0x5B, count 1, size equal to the MAC length.
+        master, _, outputs, _, _ = build()
+        keys = MasterKeys(master)
+        keys.establish()
+        answered(keys)
+        fragment = keys.aggressive(0x05, CROB, csq=2)
+        # The size field says 8 where the MAC is 16 octets.
+        malformed = fragment[:-18] + b"\x08\x00" + fragment[-16:]
+        (error,) = keys.send(malformed)
+        assert object_data(error)[8] == 1
+        assert len(outputs.operated) == 1
+
+
+class TestStatisticEvents:
+    def test_unauthenticated_junk_keeps_one_event_per_statistic(self):
+        # Each discarded request moves three statistics toward their thresholds.
+        # Only the newest event of each is kept, so the class's buffer does not
+        # overflow and its other events are not lost (D129).
+        buffers = EventBuffers(capacity=20)
+        master, auth, _, _, _ = build(buffers=buffers)
+        keys = MasterKeys(master)
+        for _ in range(300):
+            # Function 0x20 with no object.
+            keys.send(keys.raw_fragment(0x20, b""))
+        assert auth.statistics()[Statistic.DISCARDED_MESSAGES] == 300
+        assert buffers.count(EventClass.CLASS_3) == 3
+        assert not buffers.overflowed()
+
+    def test_newer_statistic_event_replaces_the_buffered_one(self):
+        buffers = EventBuffers()
+        buffers.record_security_statistic(9, 10, event_class=EventClass.CLASS_3, timestamp_ms=1)
+        buffers.record_security_statistic(6, 100, event_class=EventClass.CLASS_3, timestamp_ms=2)
+        newest = buffers.record_security_statistic(
+            9, 20, event_class=EventClass.CLASS_3, timestamp_ms=3
+        )
+        assert buffers.count(EventClass.CLASS_3) == 2
+        buffers.drop([newest])
+        assert buffers.count(EventClass.CLASS_3) == 1
+        buffers.record_security_statistic(9, 30, event_class=EventClass.CLASS_3, timestamp_ms=4)
+        assert buffers.count(EventClass.CLASS_3) == 2
+
+
+class TestCriticalConfig:
+    def test_confirm_cannot_be_made_critical(self):
+        # 7.5.2.3.2 e: a critical confirm is challenged inside the response it
+        # confirms, which this outstation does not do.
+        with pytest.raises(ValueError, match="0x00"):
+            SecureAuthConfig(users=(SecureAuthUser(1, UPDATE_KEY),), extra_critical=frozenset({0}))

@@ -66,6 +66,9 @@ MAX_CHALLENGE_DATA = 64
 
 #: The fewest octets a session key or an update key has (7.6.1.3.1, 7.6.1.3.2).
 MIN_KEY_SIZE = 16
+#: The most octets a session key has here; the key length field of g120v6
+#: names the length of each of the two (A.45.6.2.2).
+MAX_KEY_SIZE = 64
 
 
 class MacAlgorithm(IntEnum):
@@ -185,9 +188,11 @@ MANDATORY_CRITICAL_FUNCTIONS = frozenset(
 )
 
 #: Request functions Table 7-7 marks optional, which a configuration may add.
+#: CONFIRM is left out: an outstation that treats a confirm as critical puts its
+#: challenge in the response being confirmed (7.5.2.3.2 e), which this one does
+#: not do, and a separate challenge collides with that response (Figure 7-25).
 OPTIONAL_CRITICAL_FUNCTIONS = frozenset(
     {
-        FunctionCode.CONFIRM,
         FunctionCode.READ,
         FunctionCode.IMMED_FREEZE,
         FunctionCode.IMMED_FREEZE_NR,
@@ -430,15 +435,20 @@ class SecureAuthentication:  # pylint: disable=too-many-instance-attributes,too-
         self.statistic_event: Callable[[int, int], None] | None = None
         self._thresholds = {s: config.thresholds.get(s, DEFAULT_THRESHOLDS[s]) for s in Statistic}
         self._hash, self._mac_length = _MAC[config.mac_algorithm]
+        self._stats = dict.fromkeys(Statistic, 0)
+        self._reported = dict.fromkeys(Statistic, 0)
+        self._max = {s: self._thresholds[s] for s in _MOVING}
         self.restart()
 
     # ------------------------------------------------------------------ state
 
     def restart(self) -> None:
-        """Stand as at startup: keys not initialized, sequence numbers and statistics at zero.
+        """Stand as at startup: keys not initialized, sequence numbers at zero, nothing pending.
 
         Session keys do not survive a restart (Table 7-18); the configured users
-        and update keys do.
+        and update keys do. The security statistics are kept, since they are
+        the record of an attack (Table 11-19), and each moving maximum starts
+        again from the count it has now (7.5.2.2).
         """
         self._users = {user.number: _UserState(user) for user in self.config.users}
         self._ksq = 0
@@ -447,9 +457,8 @@ class SecureAuthentication:  # pylint: disable=too-many-instance-attributes,too-
         self._expected_csq: int | None = None
         self._pending: _Pending | None = None
         self._last_sent: bytes | None = None
-        self._stats = dict.fromkeys(Statistic, 0)
-        self._reported = dict.fromkeys(Statistic, 0)
-        self._max = {s: self._thresholds[s] for s in _MOVING}
+        for statistic in _MOVING:
+            self._reset_max(statistic)
 
     def statistics(self) -> list[int]:
         """Return the value of every security statistic, by index (Table 7-6)."""
@@ -614,7 +623,9 @@ class SecureAuthentication:  # pylint: disable=too-many-instance-attributes,too-
         challenge = self._response(sequence, iin, _sized(1, payload))
         self._pending = _Pending(fragment, challenge, self._csq, now)
         self._last_challenge = challenge
-        self._expected_csq = None
+        # 7.5.2.3.3 rule d: the first Aggressive Mode request after a challenge
+        # carries that challenge's CSQ (Table 7-8 rows 17 and 18).
+        self._expected_csq = self._csq
         return challenge
 
     def _mac(self, key: bytes, *parts: bytes) -> bytes:
@@ -733,8 +744,11 @@ class SecureAuthentication:  # pylint: disable=too-many-instance-attributes,too-
                 "an Aggressive Mode request did not verify",
             )
             if waiting:
-                # Row 22, Wait for Reply: discarded without an error.
+                # Row 22, Wait for Reply: discarded without an error, and the
+                # failure counts toward Max Authentication Failures as in rows
+                # 10 and 12.
                 self._discard(user, "an invalid Aggressive Mode request during a challenge")
+                self._after_authentication_failure(user)
                 return Outcome()
             response = self._error(ErrorCode.AUTHENTICATION_FAILED, csq, user, sequence, iin)
             self._after_authentication_failure(user)
@@ -788,7 +802,7 @@ class SecureAuthentication:  # pylint: disable=too-many-instance-attributes,too-
             return Outcome(self._key_status_request(user, sequence, iin, now))
         if variation == 6 and len(payload) > 6:
             return Outcome(self._key_change(fragment, payload, sequence, iin, now))
-        if variation == 1 and len(payload) >= 8 + MIN_CHALLENGE_DATA:
+        if variation == 1 and 8 + MIN_CHALLENGE_DATA <= len(payload) <= 8 + MAX_CHALLENGE_DATA:
             return Outcome(self._answer_challenge(fragment, payload, sequence, iin))
         if variation in (8, 10, 11, 13, 14, 15):
             return Outcome(self._update_key_change(variation, sequence, iin))
@@ -832,13 +846,13 @@ class SecureAuthentication:  # pylint: disable=too-many-instance-attributes,too-
             return b""
         state = self._users.get(user)
         if state is not None:
-            window = self.config.key_change_interval
+            # 7.6.1.4.6 counts the requests within the expected session key
+            # change interval, whether or not the keys changed in it, so a
+            # master that rekeys continuously still reaches the limit. Without
+            # an interval, the default interval is the window.
+            window = self.config.key_change_interval or DEFAULT_KEY_CHANGE_INTERVAL
             state.status_requests.append(now)
-            while (
-                window is not None
-                and state.status_requests
-                and (now - state.status_requests[0] > window)
-            ):
+            while state.status_requests and now - state.status_requests[0] > window:
                 state.status_requests.popleft()
             if len(state.status_requests) > self.config.max_key_status_requests:
                 if not state.status_alerted:
@@ -865,10 +879,6 @@ class SecureAuthentication:  # pylint: disable=too-many-instance-attributes,too-
         ksq, user = struct.unpack_from("<IH", payload)
         expected_ksq = self._ksq
         self._ksq = (self._ksq + 1) & 0xFFFFFFFF
-        if self._pending is not None:
-            self._discard(user, "a session key change arrived while a challenge was pending")
-            self._increment(Statistic.FAILED_SESSION_KEY_CHANGES)
-            return b""
         state = self._users.get(user)
         keys = (
             self._unwrap(state, payload[6:])
@@ -887,6 +897,12 @@ class SecureAuthentication:  # pylint: disable=too-many-instance-attributes,too-
                 "a session key change did not verify",
             )
             return b""
+        if self._pending is not None:
+            # Row 24, Wait for Reply: a valid key change discards the pending
+            # request and is applied.
+            self._pending = None
+            self._increment(Statistic.DISCARDED_MESSAGES)
+            self._reset_max(Statistic.REPLY_TIMEOUTS)
         state.control_key, state.monitoring_key = keys
         state.last_monitoring_key = state.monitoring_key
         state.last_key_change = fragment
@@ -894,7 +910,6 @@ class SecureAuthentication:  # pylint: disable=too-many-instance-attributes,too-
         state.changed_at = now
         state.authenticated = 0
         state.replied = False
-        state.status_requests.clear()
         self._reset_max(Statistic.ERROR_MESSAGES_SENT)
         self._reset_max(Statistic.REKEYS_DUE_TO_AUTH_FAILURE)
         self._increment(Statistic.SESSION_KEY_CHANGES)
@@ -908,8 +923,17 @@ class SecureAuthentication:  # pylint: disable=too-many-instance-attributes,too-
         """Return the control and monitoring session keys, or None if the data is not authentic.
 
         The wrapped data is the key length, the two keys and the key status
-        last sent, then padding (A.45.6.2.2 Table A-5).
+        last sent, then padding (A.45.6.2.2 Table A-5). Data longer or shorter
+        than that can be is refused before it is unwrapped: a key change needs
+        no authentication, and the unwrap is the costly step (D128).
         """
+        status = state.last_status
+        if status is None:
+            return None
+        shortest = _wrapped_size(2 + 2 * MIN_KEY_SIZE + len(status))
+        longest = _wrapped_size(2 + 2 * MAX_KEY_SIZE + len(status))
+        if not shortest <= len(wrapped) <= longest:
+            return None
         try:
             plain = unwrap(state.user.update_key, wrapped)
         except KeyWrapError:
@@ -917,9 +941,8 @@ class SecureAuthentication:  # pylint: disable=too-many-instance-attributes,too-
         if len(plain) < 2:
             return None
         length = struct.unpack_from("<H", plain)[0]
-        status = state.last_status
         end = 2 + 2 * length
-        if length < MIN_KEY_SIZE or length > 64 or status is None or len(plain) < end + len(status):
+        if not MIN_KEY_SIZE <= length <= MAX_KEY_SIZE or len(plain) < end + len(status):
             return None
         if not hmac.compare_digest(plain[end : end + len(status)], status):
             return None
@@ -972,13 +995,17 @@ class SecureAuthentication:  # pylint: disable=too-many-instance-attributes,too-
         return self._response(sequence, iin, _sized(7, body))
 
     def _error_received(self, fragment: bytes) -> None:
-        """Log an error from the master (Table 7-8 row 13)."""
-        self._increment(Statistic.ERROR_MESSAGES_RECEIVED)
+        """Log an error from the master (Table 7-8 row 13).
+
+        Only an error object (g120v7) is an error. Anything else sent with
+        function 0x21 is discarded and leaves a pending challenge in place.
+        """
         parsed = _parse_one(fragment[2:])
-        user = 0
-        code = 0
-        if parsed is not None and parsed[0] == 7 and len(parsed[1]) >= 9:
-            _, user, _, code = struct.unpack_from("<IHHB", parsed[1])
+        if parsed is None or parsed[0] != 7 or len(parsed[1]) < 9:
+            self._discard(USER_UNKNOWN, "a malformed authentication error")
+            return
+        self._increment(Statistic.ERROR_MESSAGES_RECEIVED)
+        _, user, _, code = struct.unpack_from("<IHHB", parsed[1])
         if self._pending is not None:
             self._pending = None
             self._increment(Statistic.DISCARDED_MESSAGES)
@@ -986,6 +1013,11 @@ class SecureAuthentication:  # pylint: disable=too-many-instance-attributes,too-
         self._event(
             SecurityEventKind.ERROR_RECEIVED, user, f"the master sent authentication error {code}"
         )
+
+
+def _wrapped_size(plain: int) -> int:
+    """Return the length of key data of ``plain`` octets once padded and wrapped (RFC 3394)."""
+    return plain + (-plain % 8) + 8
 
 
 def _sized(variation: int, payload: bytes) -> bytes:

@@ -1447,7 +1447,9 @@ class Session:
         # is on it: a master that commanded the restart is owed the answer,
         # and goes on being served on the connection it is still using.
         peer = self._peer
-        self.connection_reset()
+        # Not reported as a lost connection: the connection is still up, and
+        # the authenticator's own restart below sets its keys aside.
+        self._reset_connection(lost=False)
         self._peer = peer
         self._enabled.clear()
         self._announced = False
@@ -1591,10 +1593,14 @@ class Session:
         master sends nothing until a master speaks on the new connection,
         and keeps what was enabled only if it is the same one.
         """
+        self._reset_connection(lost=True)
+
+    def _reset_connection(self, *, lost: bool) -> None:
+        """Forget the per-connection state; ``lost`` when the connection itself went."""
         self._awaited = None
         self._drop_held()
         self._resting = False
-        if self._secure_auth is not None:
+        if self._secure_auth is not None and lost:
             # A connection lost is a communications failure: the session keys
             # it used are not trusted again (IEEE 1815-2012 7.4.1.7.1).
             self._secure_auth.communications_failed()

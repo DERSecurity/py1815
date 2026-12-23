@@ -11,10 +11,11 @@ section 5.1.1 defines, rather than typed in, and the tests hold the cipher to
 the FIPS 197 Appendix C vectors and the wrap to the RFC 3394 section 4 vectors.
 
 This is a table-driven implementation, so its timing depends on the key and the
-data. An outstation unwraps a session key once per key change, and a key change
-arrives at most as often as a master sends one, so the exposure is that of a
-remote timing attack on a handful of operations per key change. D128 records
-the trade-off.
+data. The outstation unwraps whatever a session key change carries, and a key
+change needs no authentication, so a sender can have the outstation unwrap data
+of its choosing once per key status request and key change it sends. The
+outstation bounds the length it will unwrap before it starts, which bounds the
+cost of each, and D128 records the trade-off.
 
 Copyright 2026 DER Security Corp. Licensed under the Apache License, Version 2.0.
 """
@@ -134,11 +135,8 @@ def _inv_mix_columns(state: list[int]) -> list[int]:
     return out
 
 
-def encrypt_block(key: bytes, block: bytes) -> bytes:
-    """Encrypt one 16-octet block with AES (FIPS 197 5.1)."""
-    if len(block) != 16:
-        raise ValueError(f"an AES block is 16 octets, not {len(block)}")
-    schedule = _expand_key(key)
+def _encrypt(schedule: list[list[int]], block: bytes) -> bytes:
+    """Encrypt one 16-octet block under an expanded key (FIPS 197 5.1)."""
     state = [b ^ k for b, k in zip(block, schedule[0], strict=True)]
     for round_key in schedule[1:-1]:
         state = _mix_columns(_shift_rows([_SBOX[b] for b in state]))
@@ -147,11 +145,8 @@ def encrypt_block(key: bytes, block: bytes) -> bytes:
     return bytes(b ^ k for b, k in zip(state, schedule[-1], strict=True))
 
 
-def decrypt_block(key: bytes, block: bytes) -> bytes:
-    """Decrypt one 16-octet block with AES (FIPS 197 5.3)."""
-    if len(block) != 16:
-        raise ValueError(f"an AES block is 16 octets, not {len(block)}")
-    schedule = _expand_key(key)
+def _decrypt(schedule: list[list[int]], block: bytes) -> bytes:
+    """Decrypt one 16-octet block under an expanded key (FIPS 197 5.3)."""
     state = [b ^ k for b, k in zip(block, schedule[-1], strict=True)]
     for round_key in reversed(schedule[1:-1]):
         state = [_INV_SBOX[b] for b in _inv_shift_rows(state)]
@@ -160,16 +155,31 @@ def decrypt_block(key: bytes, block: bytes) -> bytes:
     return bytes(b ^ k for b, k in zip(state, schedule[0], strict=True))
 
 
+def encrypt_block(key: bytes, block: bytes) -> bytes:
+    """Encrypt one 16-octet block with AES (FIPS 197 5.1)."""
+    if len(block) != 16:
+        raise ValueError(f"an AES block is 16 octets, not {len(block)}")
+    return _encrypt(_expand_key(key), block)
+
+
+def decrypt_block(key: bytes, block: bytes) -> bytes:
+    """Decrypt one 16-octet block with AES (FIPS 197 5.3)."""
+    if len(block) != 16:
+        raise ValueError(f"an AES block is 16 octets, not {len(block)}")
+    return _decrypt(_expand_key(key), block)
+
+
 def wrap(kek: bytes, plaintext: bytes) -> bytes:
     """Wrap key data under a key-encryption key (RFC 3394 2.2.1)."""
     if len(plaintext) < 16 or len(plaintext) % 8:
         raise ValueError("key data to wrap is at least 16 octets, in a multiple of 8")
     n = len(plaintext) // 8
+    schedule = _expand_key(kek)
     a = DEFAULT_IV
     r = [plaintext[8 * i : 8 * i + 8] for i in range(n)]
     for j in range(6):
         for i in range(n):
-            b = encrypt_block(kek, a + r[i])
+            b = _encrypt(schedule, a + r[i])
             t = n * j + i + 1
             a = (int.from_bytes(b[:8], "big") ^ t).to_bytes(8, "big")
             r[i] = b[8:]
@@ -186,13 +196,15 @@ def unwrap(kek: bytes, ciphertext: bytes) -> bytes:
     if len(ciphertext) < 24 or len(ciphertext) % 8:
         raise KeyWrapError("wrapped key data is at least 24 octets, in a multiple of 8")
     n = len(ciphertext) // 8 - 1
+    # The key schedule is expanded once for the whole unwrap, not once per block.
+    schedule = _expand_key(kek)
     a = ciphertext[:8]
     r = [ciphertext[8 * (i + 1) : 8 * (i + 2)] for i in range(n)]
     for j in range(5, -1, -1):
         for i in range(n - 1, -1, -1):
             t = n * j + i + 1
             masked = (int.from_bytes(a, "big") ^ t).to_bytes(8, "big")
-            b = decrypt_block(kek, masked + r[i])
+            b = _decrypt(schedule, masked + r[i])
             a = b[:8]
             r[i] = b[8:]
     if not hmac.compare_digest(a, DEFAULT_IV):
