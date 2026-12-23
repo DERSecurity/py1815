@@ -2073,7 +2073,7 @@ served; the manufacturer, product, versions and serial number from `DeviceInform
 `identity` configuration fills; the subset attribute (variation 249) from the level, as
 `"4:"` with no test year because the library is not certified (A.1.40); the Secure
 Authentication version and the number of security statistics as zero unless the session
-has Secure Authentication, which reports 5 and the statistics it keeps (D129), and the
+has Secure Authentication, which reports 5 and the statistics it keeps (D130), and the
 data set counts as zero, because none is implemented; variation 211 as text of no characters when there is no
 user-specific set, as TB2014-001 corrects A.1.3.2.3 to say (the standard names data type
 254, which is a list); the local timing accuracy (217) from
@@ -2279,7 +2279,26 @@ result notes it. The checks that read a state after a command settles, or read b
 after a change on purpose, keep their separate reads. *Trade-off:* a different request on the
 wire for this check, against failing a device for a transition it made while being read.
 
-**D128 -- AES and the AES key wrap are implemented here, in pure Python.** Secure
+**D128 -- A TLS policy replaces a default list, never extends it, and refuses what the
+platform cannot apply.** The master's TLS settings name the versions, the TLS 1.2 and 1.3
+suites, the key-exchange groups and the signature schemes, and a `pqc` mode of TLS 1.3 with
+ML-KEM key exchange (FIPS 203) and ML-DSA signatures (FIPS 204) only. A list given is the
+whole list, so a setting means what it says and an operator can force one suite or one
+group; a list that added to the defaults could not remove a weak entry. Python before 3.15
+cannot set the TLS 1.3 suites, the groups or the signature schemes, and a setting that is
+asked for and quietly not applied would let a connection the operator meant to forbid go
+ahead, so on such a platform the context is refused with an error that names the setting.
+OpenSSL drops an unknown TLS 1.3 suite name without an error, so the suites are checked
+after they are set. `pqc` requires the master's certificate to carry an ML-DSA key. The
+check reads the key's algorithm identifier from the certificate's DER (RFC 5280 4.1) with a
+walk of its own, because the standard library does not report it and D1 rules out a parser
+from another package. The policy is its own module so the listener can take it too.
+Considered: a single OpenSSL cipher string, which reads as one setting but mixes aliases,
+exclusions and security levels, and cannot name groups or signature schemes. *Trade-off:*
+an operator who names a list must name everything they want, and the policy fields beyond
+the versions and TLS 1.2 suites do nothing but refuse on Python before 3.15.
+
+**D129 -- AES and the AES key wrap are implemented here, in pure Python.** Secure
 Authentication unwraps session keys with the AES key wrap of RFC 3394 (IEEE 1815-2012
 7.6.1.2.1), and the standard library has HMAC and SHA-256 but no AES. D1 rules out a
 cryptography package, so `keywrap` carries the FIPS 197 cipher and the RFC 3394 wrap, checked
@@ -2298,7 +2317,7 @@ attack across a network many observations, though each takes milliseconds of CPU
 attacker learns the result only as a refusal with no response. A deployment that needs a
 validated module, or constant-time AES, must look elsewhere.
 
-**D129 -- Secure Authentication sits between reassembly and dispatch, and its timers run when
+**D130 -- Secure Authentication sits between reassembly and dispatch, and its timers run when
 a message arrives.** `SecureAuthentication` takes each reassembled request before the session
 acts on it and answers with the octets to send, the request to dispatch, or both; the session
 keeps the link, transport, sequence numbers and the dispatch it already had, and passes each
@@ -2321,7 +2340,7 @@ seconds after the challenge. A master that does not read group 122 between two t
 crossings of one statistic sees only the later count. The statistics are held in memory, so
 they do not survive the process.
 
-**D130 -- Update keys are pre-shared; a request to change one remotely is refused.** The
+**D131 -- Update keys are pre-shared; a request to change one remotely is refused.** The
 symmetric and asymmetric update key change methods (7.5.5.5, g120v8 and g120v10 to g120v15)
 need an authority this library does not model, and 7.6.1.4.9 lets a device support no remote
 method. Each such request is counted as a failed update key change and reported as a security
@@ -2332,15 +2351,15 @@ event. A user certificate (g120v8) or a user status change (g120v10) is answered
 enforce (7.5.5.7): every configured user may perform every critical function. *Trade-off:*
 changing an update key means reconfiguring the outstation and every master that shares it.
 
-**D131 -- Challenge data is 16 octets by default.** TB2016-002 3.1.1.4 sets 4 to 64 octets for
+**D132 -- Challenge data is 16 octets by default.** TB2016-002 3.1.1.4 sets 4 to 64 octets for
 the challenge data of g120v1 and g120v5, and the setting accepts that range. Table 7-17's 32
-octets are for update key changes, which D130 leaves out. opendnp3 2.1, the independent master
+octets are for update key changes, which D131 leaves out. opendnp3 2.1, the independent master
 the interoperability check runs against, refuses a key status whose challenge data is longer
 than 16 octets, so the default is 16, which every master seen accepts and which is four times
 the minimum. *Trade-off:* a master that accepts longer data gets no more than 128 bits of
 challenge unless the setting is raised.
 
-**D132 -- An Aggressive Mode request is accepted when its CSQ is the expected one or later.**
+**D133 -- An Aggressive Mode request is accepted when its CSQ is the expected one or later.**
 7.5.2.3.3 rule e has each Aggressive Mode request carry the next CSQ after the last challenge
 or Aggressive Mode request. A master that sends a request the outstation never received has
 moved its CSQ on, so the outstation accepts any CSQ from the expected one to 2^31 after it,
@@ -2349,7 +2368,7 @@ The MAC covers the last challenge the outstation sent and the whole request, so 
 number lets nothing through that was not authenticated. *Trade-off:* a gap in the CSQ is not
 reported.
 
-**D133 -- Where Table 7-8 leaves a choice, the outstation takes the stricter side.**
+**D134 -- Where Table 7-8 leaves a choice, the outstation takes the stricter side.**
 
 - A critical request arriving by broadcast cannot be challenged, so it is not carried out, and
   is reported as an anomaly.
@@ -2387,10 +2406,10 @@ Each layer is testable without the ones above it, and the session does no I/O.
   object data is parsed as far as its first object header; walking further needs the width of
   every group and variation, which the map knows and this layer does not.
 - `session` holds what is true of a conversation rather than of a frame.
-- `keywrap` is AES and the AES key wrap of RFC 3394, and knows nothing of DNP3 (D128).
+- `keywrap` is AES and the AES key wrap of RFC 3394, and knows nothing of DNP3 (D129).
 - `secure_auth` is the outstation's side of Secure Authentication: it decides whether a
   request may be acted on and builds the group 120 responses, and knows nothing of frames,
-  segments or what a request does (D129).
+  segments or what a request does (D130).
 - `decode` reads objects and knows nothing of who asked for them.
 - `attributes` encodes and decodes the device attributes of group 0 and holds the ones an
   outstation reports; it knows nothing of where a value comes from, and the session
@@ -2420,6 +2439,9 @@ Each layer is testable without the ones above it, and the session does no I/O.
   their tables.
 - `observers` defines the records the listener, the session and the master report to the
   host application, and knows nothing of sockets or frames.
+- `tlspolicy` checks a TLS policy and sets it on an `ssl.SSLContext`, and reads a
+  certificate's key algorithm from its DER. It knows nothing of DNP3, sockets or which end
+  of the connection it serves.
 - `envelope` is a copy of a published message envelope, and knows nothing of DNP3 beyond
   its name. `traffic` describes application fragments as the DNP3 traffic schema defines
   them, reading them with its own walk of the object headers and the object layouts `decode`

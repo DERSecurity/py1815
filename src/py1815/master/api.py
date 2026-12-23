@@ -58,6 +58,7 @@ from py1815.observers import (
     ConnectionTransport,
     Endpoint,
     ObserverGuard,
+    TlsSession,
 )
 from py1815.subset import SubsetLevel
 
@@ -420,7 +421,15 @@ class Outstation(Operations[Awaitable[Exchange], Awaitable[Operated], Awaitable[
         )
         self._receiving = asyncio.create_task(self._receive(), name=f"dnp3-master-{self.name}")
         logger.info("dnp3 master: connected to %s at %s:%d", self.name, self.host, self.port)
-        self._report_connected(writer)
+        session = TlsSession.of(writer.get_extra_info("ssl_object"))
+        if session is not None:
+            logger.info(
+                "dnp3 master: TLS with %s at %s: %s",
+                self.name,
+                Endpoint.of(writer.get_extra_info("peername")) or f"{self.host}:{self.port}",
+                session,
+            )
+        self._report_connected(writer, session)
         self._notify_connection(True)
         # Queue the startup tasks for the new connection.
         self._housekeeper.connected()
@@ -579,12 +588,13 @@ class Outstation(Operations[Awaitable[Exchange], Awaitable[Operated], Awaitable[
         """Report an attempt to connect that failed."""
         self._report(self._event(ConnectionOutcome.FAILED, reason=reason))
 
-    def _report_connected(self, writer: asyncio.StreamWriter) -> None:
+    def _report_connected(self, writer: asyncio.StreamWriter, session: TlsSession | None) -> None:
         """Report the connection made, and keep the report for its end."""
         event = self._event(
             ConnectionOutcome.CONNECTED,
             local=Endpoint.of(writer.get_extra_info("sockname")),
             peer_identity=self._peer_identity(writer),
+            tls=session,
         )
         remote = Endpoint.of(writer.get_extra_info("peername"))
         if remote is not None:

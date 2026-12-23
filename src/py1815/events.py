@@ -574,7 +574,7 @@ class EventBuffers:  # pylint: disable=too-many-public-methods
         Each statistic keeps one event buffered, its newest, which replaces the
         one before. Unauthenticated traffic moves several statistics toward
         their thresholds, so keeping every event would let a sender push the
-        class's other events out of a full buffer (D129). The count only grows,
+        class's other events out of a full buffer (D130). The count only grows,
         so the newest event says everything the older ones did.
         """
         event = SecurityStatisticEvent(

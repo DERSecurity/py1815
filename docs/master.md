@@ -333,6 +333,28 @@ encrypted is opened with the password in the `PY1815_MASTER_KEY_PASSWORD`
 environment variable. A certificate that does not check out is an `OSError`
 from `add` or `connect`.
 
+`TlsSettings` also takes a TLS policy: `min_version`, `max_version`,
+`ciphers`, `ciphersuites`, `groups`, `sigalgs` and `pqc`. A list given
+replaces the default list, and `pqc=True` restricts the connection to TLS 1.3
+with ML-KEM key exchange and ML-DSA signatures. `context()` raises
+`ValueError` for a policy this Python or OpenSSL cannot apply. See
+[The TLS policy](master-config.md#the-tls-policy).
+
+```python
+tls = TlsSettings(
+    ca="pqc-ca.pem",
+    certificate="master-mldsa.pem",   # pqc needs an ML-DSA key
+    key="master-mldsa.key",
+    pqc=True,
+)
+```
+
+`lab.connection.tls` is what the handshake agreed: the version, the suite, the
+key-exchange group and the signature schemes, as a
+[`TlsSession`](observers.md). The policy itself is
+[`py1815.tlspolicy.TlsPolicy`](reference/tlspolicy.md), which applies to any
+`ssl.SSLContext`, a listener's included.
+
 ## The store
 
 Each outstation has a `store`: the last value of every point it has reported,
@@ -695,7 +717,20 @@ the same command.
 py1815-master poll --host 192.0.2.10 --port 20000 --limit 20
 py1815-master poll --host 192.0.2.10 --tls-ca lab-ca.pem \
     --tls-certificate master.pem --tls-key master.key
+py1815-master poll --host 192.0.2.10 --tls-ca pqc-ca.pem \
+    --tls-certificate master-mldsa.pem --tls-key master-mldsa.key --tls-pqc
 ```
+
+Over TLS, the report says what the handshake agreed:
+
+```text
+192.0.2.10:20000 answered in 1 fragment(s): 112 binary inputs, 4 counters, 0 frozen counters, 87 analog inputs
+  0 event(s); indications 0x00 0x00
+  over TLS: version TLSv1.3, suite TLS_AES_256_GCM_SHA384, group X25519MLKEM768, server signature mldsa65, client signature mldsa65
+```
+
+The `--tls-*` flags, the TLS policy among them, are listed in
+[Configuring the master](master-config.md#command-line-flags).
 
 `py1815-master evaluate` runs checks against an IEEE 1815.2 DER and prints a
 verdict for each: the monitoring, alarm and state points, the connect switch,

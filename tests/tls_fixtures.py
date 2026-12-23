@@ -1,7 +1,9 @@
 """A throwaway certificate authority, and certificates it signs, for TLS tests.
 
 Made fresh in a temporary directory for each test that asks, so no key is
-ever committed. Every certificate is valid for a day.
+ever committed. Every certificate is valid for a day. Keys are P-256 by
+default, or ML-DSA when the authority is made with ``algorithm="mldsa65"``
+(or ``mldsa44``, ``mldsa87``); an ML-DSA authority signs with ML-DSA too.
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ import ipaddress
 import pathlib
 import ssl
 from dataclasses import dataclass
+from typing import Any
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -18,11 +21,25 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 
+def _generate(algorithm: str) -> Any:
+    """Return a new private key of ``algorithm``: ``ec`` (P-256) or an ML-DSA parameter set."""
+    if algorithm == "ec":
+        return ec.generate_private_key(ec.SECP256R1())
+    from cryptography.hazmat.primitives.asymmetric import mldsa
+
+    keys = {
+        "mldsa44": mldsa.MLDSA44PrivateKey,
+        "mldsa65": mldsa.MLDSA65PrivateKey,
+        "mldsa87": mldsa.MLDSA87PrivateKey,
+    }
+    return keys[algorithm].generate()
+
+
 def _name(common: str) -> x509.Name:
     return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common)])
 
 
-def _pem(key: ec.EllipticCurvePrivateKey, password: bytes | None) -> bytes:
+def _pem(key: Any, password: bytes | None) -> bytes:
     encryption = (
         serialization.NoEncryption()
         if password is None
@@ -44,9 +61,18 @@ class Issued:
 class Authority:
     """A certificate authority that signs certificates into a directory."""
 
-    def __init__(self, directory: pathlib.Path, name: str = "py1815 test authority") -> None:
+    def __init__(
+        self,
+        directory: pathlib.Path,
+        name: str = "py1815 test authority",
+        *,
+        algorithm: str = "ec",
+    ) -> None:
         self.directory = directory
-        self._key = ec.generate_private_key(ec.SECP256R1())
+        self.algorithm = algorithm
+        self._key = _generate(algorithm)
+        # ML-DSA signs the message itself and takes no separate hash.
+        self._hash = hashes.SHA256() if algorithm == "ec" else None
         now = datetime.datetime.now(datetime.UTC)
         self._certificate = (
             x509.CertificateBuilder()
@@ -74,7 +100,7 @@ class Authority:
             .add_extension(
                 x509.SubjectKeyIdentifier.from_public_key(self._key.public_key()), critical=False
             )
-            .sign(self._key, hashes.SHA256())
+            .sign(self._key, self._hash)
         )
         self.file = directory / f"{name.replace(' ', '-')}.pem"
         self.file.write_bytes(self._certificate.public_bytes(serialization.Encoding.PEM))
@@ -91,7 +117,7 @@ class Authority:
 
         The key is encrypted with ``password`` when one is given.
         """
-        key = ec.generate_private_key(ec.SECP256R1())
+        key = _generate(self.algorithm)
         now = datetime.datetime.now(datetime.UTC)
         names: list[x509.GeneralName] = [x509.DNSName(each) for each in dns]
         names += [x509.IPAddress(ipaddress.ip_address(each)) for each in ip]
@@ -111,7 +137,7 @@ class Authority:
         )
         if names:
             builder = builder.add_extension(x509.SubjectAlternativeName(names), critical=False)
-        certificate = builder.sign(self._key, hashes.SHA256())
+        certificate = builder.sign(self._key, self._hash)
         issued = Issued(self.directory / f"{common}.pem", self.directory / f"{common}.key")
         issued.certificate.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
         issued.key.write_bytes(_pem(key, password))

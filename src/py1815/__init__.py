@@ -50,6 +50,7 @@ from py1815.observers import (
     ProtocolAnomaly,
     RequestObserver,
     RequestRecord,
+    TlsSession,
 )
 from py1815.server import OutstationServer, PeerRefused
 from py1815.session import ReadProvider, Session, UnknownObject
@@ -88,6 +89,7 @@ __all__ = [
     "RequestRecord",
     "SecondaryFunction",
     "Session",
+    "TlsSession",
     "TransportError",
     "UnknownObject",
     "build_response",

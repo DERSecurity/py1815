@@ -51,6 +51,8 @@ JSON file and loaded with `--config`. See
 | `--read-retries N` | Sends a read that times out again, up to this many times. Nothing else is ever sent again. 0 unless given |
 | `--tls-ca`, `--tls-certificate`, `--tls-key FILE` | Connects to the outstations named over TLS: the authorities their certificates are checked against, and the master's own certificate and key. See [Configuring the master](master-config.md#tls) |
 | `--tls-server-name NAME` | The name an outstation's certificate is checked against, when it is not the host |
+| `--tls-min-version`, `--tls-max-version`, `--tls-ciphers`, `--tls-ciphersuites`, `--tls-groups`, `--tls-sigalgs NAMES` | The TLS policy: the versions, and the lists of suites, groups and signature schemes, each replacing the default list. See [The TLS policy](master-config.md#the-tls-policy) |
+| `--tls-pqc` | Connects with TLS 1.3, ML-KEM key exchange and ML-DSA signatures only. See [Post-quantum TLS](master-config.md#post-quantum-tls) |
 | `--integrity-interval SECONDS` | Repeats an integrity poll of each outstation named |
 | `--event-interval SECONDS` | Repeats an event poll |
 | `--unsolicited CLASSES` | Enables unsolicited reporting for these event classes after startup, as in `1,2,3` |

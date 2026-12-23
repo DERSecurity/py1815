@@ -642,7 +642,7 @@ class TestKeyChangeLimits:
         self, monkeypatch: pytest.MonkeyPatch
     ):
         # A key change needs no authentication, so its size is checked before
-        # the costly unwrap (D128).
+        # the costly unwrap (D129).
         unwrapped: list[int] = []
         real = secure_auth.unwrap
 
@@ -808,7 +808,7 @@ class TestReplyRefusals:
 
     def test_rekeys_past_their_maximum_are_reported(self):
         # Table 7-8 row 11: once rekeys due to authentication failure pass
-        # their maximum, the next excess is reported rather than rekeyed (D133).
+        # their maximum, the next excess is reported rather than rekeyed (D134).
         master, auth, _, _, events = build(
             thresholds={
                 Statistic.AUTHENTICATION_FAILURES: 1,
@@ -964,7 +964,7 @@ class TestStatisticEvents:
     def test_unauthenticated_junk_keeps_one_event_per_statistic(self):
         # Each discarded request moves three statistics toward their thresholds.
         # Only the newest event of each is kept, so the class's buffer does not
-        # overflow and its other events are not lost (D129).
+        # overflow and its other events are not lost (D130).
         buffers = EventBuffers(capacity=20)
         master, auth, _, _, _ = build(buffers=buffers)
         keys = MasterKeys(master)

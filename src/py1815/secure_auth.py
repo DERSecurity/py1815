@@ -9,14 +9,14 @@ corrections of TB2016-002 section 3.1.
 What it does not do: change update keys or user status remotely (g120v8 and
 g120v10 to g120v15, 7.5.5.5 and 7.5.5.6). The standard permits a device that
 does not (7.6.1.4.9); the update keys are pre-shared, and a request to change
-one is answered with an error (D130). Without an authority there are no roles
+one is answered with an error (D131). Without an authority there are no roles
 to enforce (7.5.5.7), so every configured user may perform every critical
 function. It does not send Aggressive Mode responses or ask for an Aggressive
 Mode confirmation, which are the outstation's options.
 
 This module does no I/O. It takes request fragments and returns what to send
 and what the session should act on, with time from an injected clock. The
-session owns the octets on the wire (D129).
+session owns the octets on the wire (D130).
 
 Copyright 2026 DER Security Corp. Licensed under the Apache License, Version 2.0.
 """
@@ -214,7 +214,7 @@ DEFAULT_KEY_CHANGE_INTERVAL = 1800.0
 DEFAULT_KEY_CHANGE_COUNT = 2000
 DEFAULT_MAX_KEY_STATUS_REQUESTS = 5
 #: Within the 4 to 64 octets of TB2016-002 3.1.1.4, and no longer than masters
-#: that bound the length at 16 accept (D131).
+#: that bound the length at 16 accept (D132).
 DEFAULT_CHALLENGE_DATA = 16
 
 
@@ -925,7 +925,7 @@ class SecureAuthentication:  # pylint: disable=too-many-instance-attributes,too-
         The wrapped data is the key length, the two keys and the key status
         last sent, then padding (A.45.6.2.2 Table A-5). Data longer or shorter
         than that can be is refused before it is unwrapped: a key change needs
-        no authentication, and the unwrap is the costly step (D128).
+        no authentication, and the unwrap is the costly step (D129).
         """
         status = state.last_status
         if status is None:
@@ -965,7 +965,7 @@ class SecureAuthentication:  # pylint: disable=too-many-instance-attributes,too-
         return self._response(sequence, iin, _sized(2, struct.pack("<IH", csq, user) + mac))
 
     def _update_key_change(self, variation: int, sequence: int, iin: IIN) -> bytes:
-        """Refuse a remote update key or user status change (D130)."""
+        """Refuse a remote update key or user status change (D131)."""
         self._increment(Statistic.FAILED_UPDATE_KEY_CHANGES)
         self._event(
             SecurityEventKind.UPDATE_KEY_CHANGE_REFUSED,

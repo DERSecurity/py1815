@@ -99,7 +99,7 @@ Two properties are deliberate and documented rather than defects:
   a session without it is not. Remote update key change is not implemented, and
   requests for it belong in an issue.
 - **The timing of the AES key wrap.** The AES used to unwrap session keys is
-  written in Python and is not constant-time (D128). A session key change needs
+  written in Python and is not constant-time (D129). A session key change needs
   no authentication, so anyone who can reach the outstation can have it unwrap
   data of their choosing as often as they send one. Each unwrap is bounded at
   216 octets, the largest a valid key change carries. A report that the AES is

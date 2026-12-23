@@ -403,6 +403,18 @@ that only the implemented functions report as supported, and that the advertised
 starts agree with where the blocks resolve. A change to `py1815.profile` should be run
 there before it is merged.
 
+## The TLS policy's handshakes run where the platform has them
+
+`tests/test_tlspolicy.py` checks the TLS policy's rules, what it sets on a
+context, and that the key algorithm it reads from a certificate is the one the
+`cryptography` package reads, for an EC key and each ML-DSA parameter set.
+Those tests run everywhere. Setting TLS 1.3 suites, groups and signature
+schemes needs Python 3.15, and ML-KEM and ML-DSA need OpenSSL 3.5, so the
+tests that do it, and the handshakes in `tests/test_master_tls.py` between a
+post-quantum master and a post-quantum listener over the loopback interface,
+skip elsewhere and say why. Run them on a machine that has both, such as the
+`python:3.15` Docker image, when the policy changes.
+
 ## The suite also runs where an integer is 32 bits
 
 The library is meant to run on small ARM controllers, and some of those are

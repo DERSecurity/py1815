@@ -15,7 +15,7 @@ data. The outstation unwraps whatever a session key change carries, and a key
 change needs no authentication, so a sender can have the outstation unwrap data
 of its choosing once per key status request and key change it sends. The
 outstation bounds the length it will unwrap before it starts, which bounds the
-cost of each, and D128 records the trade-off.
+cost of each, and D129 records the trade-off.
 
 Copyright 2026 DER Security Corp. Licensed under the Apache License, Version 2.0.
 """

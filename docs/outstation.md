@@ -328,7 +328,7 @@ What the session then does:
 Update keys cannot be changed remotely: a request to change one, or a user's
 status, is refused with an error and reported. Change an update key by
 reconfiguring the outstation and the master together. See
-[D128 to D133](DESIGN.md) for the choices made where the standard leaves one.
+[D129 to D134](DESIGN.md) for the choices made where the standard leaves one.
 
 ## Reporting connections, requests and anomalies
 

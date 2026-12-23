@@ -68,6 +68,7 @@ _STRING: Schema = {"type": "string"}
 _INTEGER: Schema = {"type": "integer"}
 _NUMBER: Schema = {"type": "number"}
 _BOOLEAN: Schema = {"type": "boolean"}
+_NAMES: Schema = {"type": "array", "items": _STRING, "minItems": 1}
 _INDEX: Schema = {"type": "integer", "minimum": 0, "maximum": 65535}
 _ADDRESS: Schema = {"type": "integer", "minimum": 0, "maximum": 65519}
 _FLAGS: Schema = {
@@ -166,9 +167,44 @@ SCHEMAS: dict[str, Schema] = {
                 "description": "The name the outstation's certificate is checked against, "
                 "when it is not the host.",
             },
+            "min_version": {
+                **_nullable({"type": "string", "enum": ["1.2", "1.3"]}),
+                "description": "The lowest TLS version. 1.2 when null.",
+            },
+            "max_version": {
+                **_nullable({"type": "string", "enum": ["1.2", "1.3"]}),
+                "description": "The highest TLS version. 1.3 when null.",
+            },
+            "ciphers": {
+                **_nullable(_NAMES),
+                "description": "TLS 1.2 cipher suites by OpenSSL name, one suite each. "
+                "Replaces the default list. Null keeps it.",
+            },
+            "ciphersuites": {
+                **_nullable(_NAMES),
+                "description": "TLS 1.3 cipher suites by IANA name, most preferred first. "
+                "Replaces the default list. Null keeps it.",
+            },
+            "groups": {
+                **_nullable(_NAMES),
+                "description": "Key-exchange groups, most preferred first. Replaces the "
+                "default list. Null keeps it.",
+            },
+            "sigalgs": {
+                **_nullable(_NAMES),
+                "description": "Signature schemes the master offers and accepts. Replaces "
+                "the default list. Null keeps it.",
+            },
+            "pqc": {
+                **_BOOLEAN,
+                "description": "TLS 1.3 with ML-KEM key exchange and ML-DSA signatures only. "
+                "The master's certificate must have an ML-DSA key. Needs Python 3.15 and "
+                "OpenSSL 3.5 on the machine the service runs on.",
+            },
         },
         additionalProperties=False,
-        description="Files on the machine the service runs on, for a TLS connection.",
+        description="Files on the machine the service runs on, and the TLS policy, for a TLS "
+        "connection.",
     ),
     "Outstation": _object(
         {

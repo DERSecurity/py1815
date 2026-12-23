@@ -40,7 +40,7 @@ Not in scope, and recorded so it is not built for this:
 
 - **Secure authentication.** The first release runs over plain TCP. TLS is already in the
   listener for a deployment that wants it later. Secure Authentication is now in the
-  session (D128 to D133) for a gateway that turns it on.
+  session (D129 to D134) for a gateway that turns it on.
 - **The fleet layout.** One unit needs no strided blocks.
 - **Anything the gateway does with its other upstream interfaces.** Serving the same
   point store over a second protocol at the same time is the gateway's business. The
