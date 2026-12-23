@@ -75,10 +75,12 @@ A connection accepted and then closed by the master is reported as two events:
 ```json
 {"role": "outstation", "direction": "inbound", "outcome": "accepted", "transport": "tcp",
  "remote": {"host": "192.0.2.10", "port": 49152}, "local": {"host": "198.51.100.5", "port": 20000},
- "peer_identity": null, "reason": "", "name": null, "timestamp": 1792310400.0}
+ "peer_identity": null, "reason": "", "name": null, "timestamp": 1792310400.0,
+ "tls": null}
 {"role": "outstation", "direction": "inbound", "outcome": "ended", "transport": "tcp",
  "remote": {"host": "192.0.2.10", "port": 49152}, "local": {"host": "198.51.100.5", "port": 20000},
- "peer_identity": null, "reason": "closed by peer", "name": null, "timestamp": 1792310460.0}
+ "peer_identity": null, "reason": "closed by peer", "name": null, "timestamp": 1792310460.0,
+ "tls": null}
 ```
 
 The outstation reports these outcomes:
@@ -113,6 +115,20 @@ under, and `remote` is the host and port connected to.
 | `failed` | An attempt to connect failed. Every attempt is reported, including each automatic reconnection attempt. | `refused`, `timeout`, `TLS failure: ...`, `connection reset`, `unreachable: ...`, `closed at once` |
 | `lost` | A connection that was made ended without `close()`. | `closed by peer`, `connection reset`, `timeout`, `TLS failure: ...`, `error: ...` |
 | `ended` | `close()` closed the connection. | `closed by the master` |
+
+Over TLS, `tls` on the `connected` event, and on the `lost` or `ended` event
+that follows it, is a `TlsSession`: what the handshake agreed. It is `null` at
+the outstation and over plain TCP.
+
+| Field | Holds |
+|---|---|
+| `version` | The protocol version, such as `TLSv1.3` |
+| `cipher` | The cipher suite, such as `TLS_AES_256_GCM_SHA384` |
+| `group` | The key-exchange group, such as `X25519MLKEM768`. Python 3.15 or later |
+| `server_signature` | The signature scheme the outstation signed the handshake with, such as `mldsa65`. Python 3.15 or later |
+| `client_signature` | The signature scheme the master signed the handshake with, or `null` when it sent no certificate. Python 3.15 or later |
+
+A field the platform does not report is `null`.
 
 Each `connected` is followed by one `lost` or `ended`. A reconnection attempt
 whose new connection the outstation closes at once is reported as `connected`

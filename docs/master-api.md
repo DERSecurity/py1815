@@ -141,7 +141,7 @@ curl -s http://127.0.0.1:8815/api/add -H 'Content-Type: application/json' \
 | `reconnect` | Seconds between attempts to make a lost connection again. Five when left out, and null for never |
 | `level` | The DNP3 subset level of the outstation: 2, 3 or 4. Two when left out. A request above it is refused as `request` before anything is sent. See [Subset levels](#subset-levels) |
 | `read_retries` | Times a read that times out with nothing received is sent again, under the same sequence number. None when left out. No other request is ever sent again |
-| `tls` | Connect over TLS: an object of `ca`, `certificate`, `key` and `server_name`, files on the machine the service runs on. See [Configuring the master](master-config.md#tls) |
+| `tls` | Connect over TLS: an object of `ca`, `certificate`, `key` and `server_name`, files on the machine the service runs on, and the TLS policy (`min_version`, `max_version`, `ciphers`, `ciphersuites`, `groups`, `sigalgs`, `pqc`). See [Configuring the master](master-config.md#tls) |
 
 Each exchange says, in `retries`, how many times its request was sent again,
 and in `broadcast`, the broadcast address it went to or null.

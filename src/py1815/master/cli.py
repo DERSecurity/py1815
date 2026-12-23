@@ -202,11 +202,7 @@ def configuration(args: argparse.Namespace) -> MasterConfig:
         value = getattr(args, key, None)
         if value is not None:
             defaults[key] = value
-    tls = {
-        name: getattr(args, f"tls_{name}")
-        for name in ("ca", "certificate", "key", "server_name")
-        if getattr(args, f"tls_{name}", None) is not None
-    }
+    tls = poll.tls_flags(args)
     if tls:
         defaults["tls"] = {**(defaults.get("tls") or {}), **tls}
     if args.reconnect is not None:

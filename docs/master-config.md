@@ -175,6 +175,13 @@ These go in `defaults`, in an outstation's entry, or both.
 | `certificate` | `null` | The master's certificate, in PEM, with its chain if it has one |
 | `key` | `null` | The master's private key, in PEM, when it is not in the certificate's file |
 | `server_name` | `null` | The name the outstation's certificate is checked against, when it is not `host` |
+| `min_version` | `null` | The lowest TLS version, `"1.2"` or `"1.3"`. `null` means 1.2 |
+| `max_version` | `null` | The highest TLS version, `"1.2"` or `"1.3"`. `null` means 1.3 |
+| `ciphers` | `null` | TLS 1.2 cipher suites by OpenSSL name, such as `["ECDHE-ECDSA-AES128-GCM-SHA256"]`. Each entry names one suite; a group name such as `HIGH` is refused. A CCM8 suite lowers OpenSSL's security level to 0, which it needs |
+| `ciphersuites` | `null` | TLS 1.3 cipher suites by IANA name, most preferred first, such as `["TLS_AES_256_GCM_SHA384"]` |
+| `groups` | `null` | Key-exchange groups, most preferred first, such as `["X25519MLKEM768", "secp256r1"]` |
+| `sigalgs` | `null` | Signature schemes the master offers and accepts, such as `["mldsa65", "ecdsa_secp256r1_sha256"]` |
+| `pqc` | `false` | Post-quantum only: TLS 1.3 with ML-KEM key exchange and ML-DSA signatures. See [Post-quantum TLS](#post-quantum-tls) |
 
 An outstation that listens with TLS usually requires a certificate of the
 master, as this library's does, so give `certificate` and `key`. A key that is
@@ -195,6 +202,65 @@ config` never prints it.
 `tasks`, `repeat` and `tls` are merged with the defaults. An outstation entry
 that sets `"tasks": {"startup": false}` changes that one task and keeps the
 rest, and one that sets `"tls": null` connects over plain TCP.
+
+#### The TLS policy
+
+`min_version`, `max_version`, `ciphers`, `ciphersuites`, `groups` and
+`sigalgs` decide what the master offers in the handshake. A setting left out,
+or `null`, keeps the default: Python's and OpenSSL's own lists. A list that is
+given replaces the default list for that setting completely. It never adds to
+it, so `"groups": ["X25519MLKEM768"]` offers that one group and nothing else.
+An empty list is refused; leave the setting out instead.
+
+A name OpenSSL does not know is refused when the connection's context is made,
+with an error that names the setting and the name. No setting is ignored:
+
+- `ciphersuites`, `groups` and `sigalgs` need Python 3.15 or later. On an
+  older Python the master refuses to connect and says so.
+- `pqc` needs Python 3.15 or later with OpenSSL 3.5 or later.
+
+`py1815-master poll` prints what the handshake agreed, and the master logs it
+at INFO for each TLS connection it makes:
+
+```text
+dnp3 master: TLS with lab at 192.0.2.10:20000: version TLSv1.3, suite TLS_AES_256_GCM_SHA384, group X25519MLKEM768, server signature mldsa65, client signature mldsa65
+```
+
+The group and the signature schemes are reported on Python 3.15 or later.
+
+#### Post-quantum TLS
+
+`"pqc": true` restricts the connection to TLS 1.3 with ML-KEM key exchange
+(FIPS 203) and ML-DSA signatures (FIPS 204):
+
+- **Version.** TLS 1.3 only. `min_version` or `max_version` set to `"1.2"`
+  is refused, and so is `ciphers`, which names TLS 1.2 suites.
+- **Groups.** `X25519MLKEM768`, `SecP256r1MLKEM768` and `SecP384r1MLKEM1024`
+  unless `groups` is given. A list that is given may name only those and
+  `MLKEM512`, `MLKEM768` and `MLKEM1024`.
+- **Signature schemes.** `mldsa87`, `mldsa65` and `mldsa44` unless `sigalgs`
+  is given. A list that is given may name only those.
+- **Suites.** `TLS_AES_256_GCM_SHA384` unless `ciphersuites` is given. Any
+  TLS 1.3 suite may be given.
+- **Certificate.** The master's `certificate` must have an ML-DSA key
+  (ML-DSA-44, -65 or -87). Any other key is refused before the master
+  connects, with the file and its key algorithm in the error. The
+  outstation's certificate, and the authority's, must be ML-DSA too, since the
+  master accepts no other signature.
+
+An outstation that cannot do this fails the handshake, and the master reports
+the connection as failed.
+
+```json
+"defaults": {
+  "tls": {
+    "ca": "pqc-ca.pem",
+    "certificate": "master-mldsa.pem",
+    "key": "master-mldsa.key",
+    "pqc": true
+  }
+}
+```
 
 ## Command-line flags
 
@@ -229,6 +295,13 @@ own value.
 | `--tls-certificate FILE` | `defaults.tls.certificate` |
 | `--tls-key FILE` | `defaults.tls.key` |
 | `--tls-server-name NAME` | `defaults.tls.server_name` |
+| `--tls-min-version 1.2\|1.3` | `defaults.tls.min_version` |
+| `--tls-max-version 1.2\|1.3` | `defaults.tls.max_version` |
+| `--tls-ciphers NAMES` | `defaults.tls.ciphers`. Names separated by commas or colons, as are the next three |
+| `--tls-ciphersuites NAMES` | `defaults.tls.ciphersuites` |
+| `--tls-groups NAMES` | `defaults.tls.groups` |
+| `--tls-sigalgs NAMES` | `defaults.tls.sigalgs` |
+| `--tls-pqc` | `defaults.tls.pqc` |
 | `--reconnect SECONDS` | `defaults.reconnect`. `0` means never |
 | `--manual` | `defaults.manual` |
 | `--profile` | `defaults.profile` |

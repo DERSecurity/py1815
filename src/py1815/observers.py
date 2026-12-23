@@ -121,6 +121,70 @@ class Endpoint:
 
 
 @dataclass(frozen=True)
+class TlsSession:
+    """What a TLS handshake agreed.
+
+    Each field is None when the platform does not report it: the key-exchange
+    group and the signature schemes need Python 3.15 or later.
+
+    Attributes:
+        version: The protocol version, such as ``TLSv1.3``.
+        cipher: The cipher suite, such as ``TLS_AES_256_GCM_SHA384``.
+        group: The key-exchange group, such as ``X25519MLKEM768``.
+        server_signature: The signature scheme the server signed the handshake with.
+        client_signature: The signature scheme the client signed the handshake with,
+            or None when the client sent no certificate.
+    """
+
+    version: str | None = None
+    cipher: str | None = None
+    group: str | None = None
+    server_signature: str | None = None
+    client_signature: str | None = None
+
+    @classmethod
+    def of(cls, ssl_object: Any) -> TlsSession | None:
+        """Return what the handshake of ``ssl_object`` agreed, or None without one.
+
+        ``ssl_object`` is an ``ssl.SSLObject`` or ``ssl.SSLSocket`` whose
+        handshake is complete, or None.
+        """
+        if ssl_object is None:
+            return None
+        cipher = ssl_object.cipher()
+        return cls(
+            version=ssl_object.version(),
+            cipher=cipher[0] if cipher else None,
+            group=_reported(ssl_object, "group"),
+            server_signature=_reported(ssl_object, "server_sigalg"),
+            client_signature=_reported(ssl_object, "client_sigalg"),
+        )
+
+    def __str__(self) -> str:
+        parts = [
+            f"{label} {value}"
+            for label, value in (
+                ("version", self.version),
+                ("suite", self.cipher),
+                ("group", self.group),
+                ("server signature", self.server_signature),
+                ("client signature", self.client_signature),
+            )
+            if value is not None
+        ]
+        return ", ".join(parts) or "no details reported"
+
+
+def _reported(ssl_object: Any, name: str) -> str | None:
+    """Return what the method ``name`` of ``ssl_object`` reports, or None without it."""
+    method = getattr(ssl_object, name, None)
+    if method is None:
+        return None
+    value = method()
+    return None if value is None else str(value)
+
+
+@dataclass(frozen=True)
 class ConnectionEvent:
     """One thing that happened to one connection.
 
@@ -143,6 +207,8 @@ class ConnectionEvent:
             the outstation.
         timestamp: When the event was reported, in seconds since the Unix
             epoch.
+        tls: At the master, for a TLS connection made, what its handshake
+            agreed. None otherwise.
     """
 
     role: ConnectionRole
@@ -155,6 +221,7 @@ class ConnectionEvent:
     reason: str = ""
     name: str | None = None
     timestamp: float = field(default_factory=time.time)
+    tls: TlsSession | None = None
 
 
 class AnomalyCode(StrEnum):
@@ -359,4 +426,5 @@ __all__ = [
     "ProtocolAnomaly",
     "RequestObserver",
     "RequestRecord",
+    "TlsSession",
 ]
